@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.VoltLite" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#090C12</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
