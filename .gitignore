@@ -1,0 +1,5 @@
+build/
+build-*/
+packaging/pkg/
+packaging/src/
+*.pkg.tar.zst

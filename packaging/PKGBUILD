@@ -1,0 +1,39 @@
+# Maintainer: VoltLite
+pkgname=voltlite
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Contrôle domotique Tuya / Smart Life ultra-rapide en Wi-Fi local"
+arch=('x86_64')
+license=('MIT')
+depends=('qt6-base' 'qrencode' 'openssl')
+makedepends=('cmake' 'ninja' 'pkgconf')
+options=('strip' '!debug')
+
+build() {
+    local _flag _c=() _cxx=() _ld=()
+    for _flag in ${CFLAGS:-}; do
+        [[ $_flag == -march=* || $_flag == -mtune=* ]] || _c+=("$_flag")
+    done
+    for _flag in ${CXXFLAGS:-}; do
+        [[ $_flag == -march=* || $_flag == -mtune=* ]] || _cxx+=("$_flag")
+    done
+    for _flag in ${LDFLAGS:-}; do
+        [[ $_flag == -march=* || $_flag == -mtune=* ]] || _ld+=("$_flag")
+    done
+    export CFLAGS="${_c[*]}" CXXFLAGS="${_cxx[*]}" LDFLAGS="${_ld[*]}"
+
+    cmake -S "$startdir/.." -B "$srcdir/build-pkg" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DVOLTLITE_MARCH=x86-64-v3 \
+        -DVOLTLITE_TUNE=generic \
+        -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build "$srcdir/build-pkg"
+}
+
+check() {
+    ctest --test-dir "$srcdir/build-pkg" --output-on-failure
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build-pkg"
+}

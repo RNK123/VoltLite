@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=VoltLite
+Comment=Contrôle domotique Tuya / Smart Life ultra-rapide en Wi-Fi local
+Exec=voltlite
+Icon=voltlite
+Terminal=false
+Categories=Utility;Network;Qt;
+StartupNotify=true
+StartupWMClass=voltlite
