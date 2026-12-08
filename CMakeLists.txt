@@ -14,8 +14,14 @@ pkg_check_modules(QRENCODE REQUIRED IMPORTED_TARGET libqrencode)
 set(VOLTLITE_MARCH "native" CACHE STRING "Target CPU architecture for -march")
 set(VOLTLITE_TUNE "native" CACHE STRING "Target CPU tuning for -mtune")
 option(VOLTLITE_STRIP "Strip symbol table in Release builds" ON)
+option(VOLTLITE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wno-unused-parameter)
+
+if(VOLTLITE_SANITIZERS)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -g1)
+    add_link_options(-fsanitize=address,undefined)
+endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_compile_definitions(NDEBUG QT_NO_DEBUG_OUTPUT QT_NO_INFO_OUTPUT)
