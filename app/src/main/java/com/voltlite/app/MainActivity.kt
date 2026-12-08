@@ -31,6 +31,7 @@ import com.voltlite.app.ui.HomeScreen
 import com.voltlite.app.ui.collectDeviceConfigAsState
 import com.voltlite.app.ui.collectDeviceStateAsState
 import com.voltlite.app.ui.theme.VoltLiteTheme
+import com.voltlite.app.util.DiagnosticLog
 import com.voltlite.app.viewmodel.MainViewModel
 
 private const val NAV_FADE_IN_MS = 100
@@ -70,6 +71,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DiagnosticLog.install(applicationContext)
         val darkBar = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = darkBar, navigationBarStyle = darkBar)
         setContent {
