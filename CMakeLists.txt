@@ -90,6 +90,29 @@ target_link_libraries(voltlite_tests PRIVATE
 )
 add_test(NAME VoltLiteProtocolTests COMMAND voltlite_tests)
 
+add_executable(voltlite_test_packet_edge_cases tests/test_packet_edge_cases.cpp)
+target_link_libraries(voltlite_test_packet_edge_cases PRIVATE
+    voltlite_core
+    Qt6::Core
+)
+add_test(NAME VoltLitePacketEdgeCases COMMAND voltlite_test_packet_edge_cases)
+
+add_executable(voltlite_test_discovery_and_import tests/test_discovery_and_import.cpp)
+target_link_libraries(voltlite_test_discovery_and_import PRIVATE
+    voltlite_core
+    Qt6::Core
+    Qt6::Network
+)
+add_test(NAME VoltLiteDiscoveryAndImportTests COMMAND voltlite_test_discovery_and_import)
+
+add_executable(voltlite_test_models_storage_manager tests/test_models_storage_manager.cpp)
+target_link_libraries(voltlite_test_models_storage_manager PRIVATE
+    voltlite_core
+    Qt6::Core
+    Qt6::Network
+)
+add_test(NAME VoltLiteModelsStorageManagerTests COMMAND voltlite_test_models_storage_manager)
+
 include(GNUInstallDirs)
 install(TARGETS voltlite RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES assets/voltlite.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
