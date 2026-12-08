@@ -83,7 +83,7 @@ QList<ChannelConfig> SmartLifeImporter::parseChannelsFromStatus(const QJsonArray
         } else if (code.startsWith("switch_")) {
             bool ok = false;
             const int idx = code.mid(7).toInt(&ok);
-            if (ok && !hasDp(idx)) list.append(ChannelConfig{idx, QString("Canal %1").arg(idx), code});
+            if (ok && idx > 0 && !hasDp(idx)) list.append(ChannelConfig{idx, QString("Canal %1").arg(idx), code});
         }
     }
     std::sort(list.begin(), list.end(), [](const ChannelConfig& a, const ChannelConfig& b) { return a.dpId < b.dpId; });

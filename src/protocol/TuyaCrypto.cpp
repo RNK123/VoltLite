@@ -206,7 +206,8 @@ QByteArray udpBroadcastKey() {
 }
 
 int aesEcbEncryptInto(const char* data, int len, const QByteArray& key, char* out, int outCapacity) {
-    if (len < 0 || !out || outCapacity < aesEcbEncryptedSize(len)) return -1;
+    const int needed = aesEcbEncryptedSize(len);
+    if (len < 0 || needed <= 0 || !out || outCapacity < needed || (len > 0 && !data)) return -1;
     unsigned char k[16];
     copyKey16(key, k);
 
@@ -248,7 +249,8 @@ QByteArray aesEcbEncrypt(const QByteArray& data, const QByteArray& key) {
 
 QByteArray aesEcbDecrypt(const char* data, int len, const QByteArray& key, bool* ok) {
     if (ok) *ok = false;
-    if (len <= 0 || (len % 16) != 0) return {};
+    constexpr int kMaxCipher = std::numeric_limits<int>::max() - 16;
+    if (!data || len <= 0 || len > kMaxCipher || (len % 16) != 0) return {};
 
     unsigned char k[16];
     copyKey16(key, k);

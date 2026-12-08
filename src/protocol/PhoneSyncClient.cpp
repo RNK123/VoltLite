@@ -117,7 +117,15 @@ void httpGet(
         }
     });
 
-    QObject::connect(sock, &QTcpSocket::disconnected, sock, [buffer, finish]() {
+    QObject::connect(sock, &QTcpSocket::disconnected, sock, [sock, buffer, finish]() {
+        if (sock->bytesAvailable() > 0) {
+            if (buffer->isEmpty()) *buffer = sock->readAll();
+            else buffer->append(sock->readAll());
+        }
+        if (buffer->size() > kMaxHttpResponseBytes) {
+            finish(false, {}, QStringLiteral("Réponse HTTP trop volumineuse"));
+            return;
+        }
         if (isHttp200(*buffer)) {
             finish(true, extractHttpBody(*buffer), {});
         } else {
@@ -125,7 +133,9 @@ void httpGet(
         }
     });
 
-    QObject::connect(sock, &QTcpSocket::errorOccurred, sock, [sock, finish](QAbstractSocket::SocketError) {
+    QObject::connect(sock, &QTcpSocket::errorOccurred, sock, [sock, finish](QAbstractSocket::SocketError err) {
+        // RemoteHostClosedError fires before disconnected() on normal Connection: close EOF.
+        if (err == QAbstractSocket::RemoteHostClosedError) return;
         finish(false, {}, sock->errorString());
     });
 

@@ -254,8 +254,12 @@ std::optional<DecodedPacket> decode(const QByteArray& frame, const QByteArray& k
     const int seqNo = static_cast<int>(getU32BE(p + 4));
     const int cmd = static_cast<int>(getU32BE(p + 8));
     const uint32_t length = getU32BE(p + 12);
-    if (length < static_cast<uint32_t>(kCrcTrailerSize) ||
-        static_cast<qsizetype>(length) > frame.size() - kHeaderSize) {
+    const uint32_t minLength = (version == TuyaProtocolVersion::V3_4)
+                                   ? static_cast<uint32_t>(kV34TrailerSize)
+                                   : static_cast<uint32_t>(kCrcTrailerSize);
+    if (length < minLength ||
+        length > kMaxFrameLength ||
+        static_cast<uint64_t>(length) > static_cast<uint64_t>(frame.size() - kHeaderSize)) {
         return std::nullopt;
     }
 

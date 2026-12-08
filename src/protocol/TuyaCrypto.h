@@ -2,17 +2,20 @@
 
 #include <QByteArray>
 #include <cstdint>
+#include <limits>
 
 namespace TuyaCrypto {
 
 QByteArray udpBroadcastKey();
 
 inline constexpr int aesEcbEncryptedSize(int plainLen) {
-    return (plainLen >= 0) ? ((plainLen / 16) + 1) * 16 : 0;
+    constexpr int kMaxPlain = std::numeric_limits<int>::max() - 16;
+    return (plainLen >= 0 && plainLen <= kMaxPlain) ? ((plainLen / 16) + 1) * 16 : 0;
 }
 
 inline constexpr int base64EncodedSize(int rawLen) {
-    return (rawLen > 0) ? ((rawLen + 2) / 3) * 4 : 0;
+    constexpr int kMaxRaw = (std::numeric_limits<int>::max() / 4) * 3 - 2;
+    return (rawLen > 0 && rawLen <= kMaxRaw) ? ((rawLen + 2) / 3) * 4 : 0;
 }
 
 int aesEcbEncryptInto(const char* data, int len, const QByteArray& key, char* out, int outCapacity);

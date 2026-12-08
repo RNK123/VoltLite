@@ -21,13 +21,14 @@ namespace {
 constexpr quint16 kUdpPlainPort = 6666;
 constexpr quint16 kUdpEncryptedPort = 6667;
 constexpr uint32_t kV35Prefix = 0x00006699U;
-constexpr int kV35MinFrameSize = 40;
 constexpr int kV35AadOffset = 4;
 constexpr int kV35AadLen = 14;
 constexpr int kV35IvOffset = 18;
 constexpr int kV35IvLen = 12;
 constexpr int kV35CipherOffset = 30;
+constexpr int kV35GcmTagBytes = 16;
 constexpr int kV35SuffixBytes = 4;
+constexpr int kV35MinFrameSize = kV35CipherOffset + kV35GcmTagBytes + kV35SuffixBytes;
 constexpr int kMinFrameSize = 24;
 constexpr int kHeaderSize = 16;
 constexpr int kTrailerSize = 8;
@@ -103,7 +104,8 @@ std::optional<DiscoveredTuyaDevice> parseUdpFrame(const QByteArray& data, bool e
 
     const uint32_t length = qFromBigEndian<uint32_t>(p + 12);
     if (length < static_cast<uint32_t>(kTrailerSize) ||
-        static_cast<qsizetype>(length) > data.size() - kHeaderSize) {
+        length > static_cast<uint32_t>(LanNetUtil::kMaxDatagramBytes) ||
+        static_cast<uint64_t>(length) > static_cast<uint64_t>(data.size() - kHeaderSize)) {
         return std::nullopt;
     }
     const int payloadEnd = kHeaderSize + static_cast<int>(length) - kTrailerSize;
