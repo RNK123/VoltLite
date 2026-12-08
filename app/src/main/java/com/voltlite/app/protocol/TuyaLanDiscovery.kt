@@ -128,7 +128,7 @@ object TuyaLanDiscovery {
         if (prefix != TuyaPacket.PREFIX) return null
 
         val length = TuyaPacket.readIntBE(data, TuyaPacket.LENGTH_FIELD_OFFSET)
-        if (length < TuyaPacket.CRC_FOOTER_SIZE || dataLength < TuyaPacket.HEADER_SIZE + length) return null
+        if (length < TuyaPacket.CRC_FOOTER_SIZE || length > dataLength - TuyaPacket.HEADER_SIZE) return null
 
         val payloadEnd = TuyaPacket.HEADER_SIZE + length - TuyaPacket.CRC_FOOTER_SIZE
         if (payloadEnd <= UDP_HEADER_NO_RC) return null

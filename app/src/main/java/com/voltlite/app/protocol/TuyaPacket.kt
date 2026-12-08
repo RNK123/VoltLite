@@ -281,6 +281,9 @@ object TuyaPacket {
         val seqNo = readIntBE(frame, offset + 4)
         val cmd = readIntBE(frame, offset + 8)
         val length = readIntBE(frame, offset + LENGTH_FIELD_OFFSET)
+        require(length in CRC_FOOTER_SIZE..MAX_FRAME_BODY_LEN) {
+            "Longueur de trame invalide: $length"
+        }
         require(frameLength >= HEADER_SIZE + length) {
             "Trame incomplète: attendu ${HEADER_SIZE + length}, reçu $frameLength"
         }
