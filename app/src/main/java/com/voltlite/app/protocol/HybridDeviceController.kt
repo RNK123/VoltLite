@@ -200,7 +200,7 @@ class HybridDeviceController(
         }
     }
 
-    private fun mapDpsToCloudCommands(dps: Map<Int, JsonPrimitive>): List<Pair<String, JsonPrimitive>> {
+    internal fun mapDpsToCloudCommands(dps: Map<Int, JsonPrimitive>): List<Pair<String, JsonPrimitive>> {
         val list = ArrayList<Pair<String, JsonPrimitive>>(dps.size)
         for ((dpId, value) in dps) {
             if (config.type == DeviceType.ROLLER_SHUTTER) {

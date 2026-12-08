@@ -87,16 +87,20 @@ object TuyaCloudImporter {
                 headers = signedGetHeaders(accessId, accessSecret, devPath, accessToken = accessToken),
                 timeoutMs = HTTP_TIMEOUT_MS
             )
-            val devJson = TuyaJsonCodec.requireApiSuccess(devBody, "Appareil introuvable")
-            val result = devJson["result"]?.jsonObject ?: error("Réponse Tuya vide")
-            ImportedTuyaDeviceInfo(
-                deviceId = deviceId,
-                name = result["name"]?.jsonPrimitive?.content ?: "Appareil Tuya",
-                localKey = result["local_key"]?.jsonPrimitive?.content ?: error("local_key absente"),
-                category = result["category"]?.jsonPrimitive?.content.orEmpty(),
-                channels = SmartLifeImporter.parseChannelsFromStatus(result["status"]?.jsonArray)
-            )
+            parseDeviceInfoResponse(deviceId, devBody)
         }
+    }
+
+    internal fun parseDeviceInfoResponse(deviceId: String, rawBody: String): ImportedTuyaDeviceInfo {
+        val devJson = TuyaJsonCodec.requireApiSuccess(rawBody, "Appareil introuvable")
+        val result = devJson["result"]?.jsonObject ?: error("Réponse Tuya vide")
+        return ImportedTuyaDeviceInfo(
+            deviceId = deviceId,
+            name = result["name"]?.jsonPrimitive?.content ?: "Appareil Tuya",
+            localKey = result["local_key"]?.jsonPrimitive?.content ?: error("local_key absente"),
+            category = result["category"]?.jsonPrimitive?.content.orEmpty(),
+            channels = SmartLifeImporter.parseChannelsFromStatus(result["status"]?.jsonArray)
+        )
     }
 
     private fun signedGetHeaders(
