@@ -1,6 +1,7 @@
 #include "protocol/DeviceManager.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
+#include "util/DiagnosticLogger.h"
 #include "util/SingleInstanceGuard.h"
 
 #include <QApplication>
@@ -8,6 +9,7 @@
 #include <QPalette>
 #include <QStyleFactory>
 #include <QSystemTrayIcon>
+#include <cstdio>
 #include <cstring>
 
 namespace {
@@ -42,10 +44,23 @@ QPalette buildObsidianPalette() {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    if (hasFlag(argc, argv, "--logs")) {
+        const QStringList lines = DiagnosticLogger::readRecent(50);
+        if (lines.isEmpty()) {
+            std::printf("Aucun log de diagnostic (%s).\n", DiagnosticLogger::defaultLogPath().toUtf8().constData());
+        } else {
+            for (const QString& line : lines) {
+                std::printf("%s\n", line.toUtf8().constData());
+            }
+        }
+        return 0;
+    }
+
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("VoltLite"));
     app.setApplicationDisplayName(QStringLiteral("VoltLite"));
     app.setDesktopFileName(QStringLiteral("voltlite"));
+    DiagnosticLogger::install();
 
     SingleInstanceGuard instanceGuard;
     if (instanceGuard.tryActivateExisting()) {

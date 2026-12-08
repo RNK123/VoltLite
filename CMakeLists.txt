@@ -57,6 +57,7 @@ add_library(voltlite_core STATIC
     src/protocol/TuyaLocalClient.cpp
     src/protocol/DeviceManager.cpp
     src/protocol/PhoneSyncClient.cpp
+    src/util/DiagnosticLogger.cpp
     src/util/LanNetUtil.cpp
     src/util/SingleInstanceGuard.cpp
 )
@@ -118,6 +119,13 @@ target_link_libraries(voltlite_test_models_storage_manager PRIVATE
     Qt6::Network
 )
 add_test(NAME VoltLiteModelsStorageManagerTests COMMAND voltlite_test_models_storage_manager)
+
+add_executable(voltlite_test_diagnostics tests/test_diagnostics.cpp)
+target_link_libraries(voltlite_test_diagnostics PRIVATE
+    voltlite_core
+    Qt6::Core
+)
+add_test(NAME VoltLiteDiagnosticLoggerTests COMMAND voltlite_test_diagnostics)
 
 include(GNUInstallDirs)
 install(TARGETS voltlite RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
