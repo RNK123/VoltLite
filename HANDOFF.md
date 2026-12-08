@@ -1,9 +1,12 @@
 # HANDOFF — VoltLite
 
-Source conversation: `VoltLite` (`4567c516-bb56-4a2e-858c-416f17dd239f`)
+## Done
+- Initialized Git repository with clean `.gitignore` (excludes `build/`, `.gradle/`, `.kotlin/`, `local.properties`, APKs, keystores).
+- Added project guide in `GEMINI.md` with JDK 21 Gradle commands and module layout.
 
-## Recent Requests
-- [CONTEXTE IMPORTÉ — NE LANCE AUCUN OUTIL NI COMMANDE] Ceci est un transfert de contexte depuis l'ancienne conversation du même nom. N'exécute aucune commande, ne modifie aucun fichier et ne lance aucu
+## Current state
+- Clean Git baseline on `main` (Android Kotlin + Jetpack Compose local Tuya controller; AGP 9.2.1).
+- Currently has 1 unit test suite (`TuyaProtocolTest.kt`); all source files are well-sized (< 800 lines).
 
-## Last Status
-(aucune réponse extraite)
+## Next
+- Verify `testDebugUnitTest` before further protocol/UI work and keep protocol behavior aligned with `VoltLite-Desktop`.
