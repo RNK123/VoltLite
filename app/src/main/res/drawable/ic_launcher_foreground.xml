@@ -1,9 +1,53 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFB020"
-        android:pathData="M58.5,24 L35,57 L52,57 L48.5,84 L73,50 L56,50 Z" />
+    <group
+        android:translateX="12"
+        android:translateY="12"
+        android:scaleX="0.65625"
+        android:scaleY="0.65625">
+        <!-- Smart-home local signal arcs -->
+        <path
+            android:pathData="M32,42 A38,38 0 0,0 32,86"
+            android:strokeColor="#2DD4BF"
+            android:strokeAlpha="0.55"
+            android:strokeWidth="5"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M96,42 A38,38 0 0,1 96,86"
+            android:strokeColor="#2DD4BF"
+            android:strokeAlpha="0.55"
+            android:strokeWidth="5"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M42,50 A24,24 0 0,0 42,78"
+            android:strokeColor="#34D399"
+            android:strokeAlpha="0.85"
+            android:strokeWidth="4.5"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M86,50 A24,24 0 0,1 86,78"
+            android:strokeColor="#34D399"
+            android:strokeAlpha="0.85"
+            android:strokeWidth="4.5"
+            android:strokeLineCap="round" />
+        <!-- Central lightning bolt -->
+        <path android:pathData="M71,22 L43,67 L61,67 L55,106 L87,59 L68,59 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="52"
+                    android:startY="22"
+                    android:endX="78"
+                    android:endY="106">
+                    <item android:offset="0.0" android:color="#FEF08A" />
+                    <item android:offset="0.5" android:color="#FBBF24" />
+                    <item android:offset="1.0" android:color="#F97316" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
 </vector>
