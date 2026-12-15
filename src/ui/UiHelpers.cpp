@@ -46,7 +46,10 @@ const QPixmap& cachedBoltPixmap() {
 }
 
 const QIcon& cachedBoltIcon() {
-    static const QIcon icon(cachedBoltPixmap());
+    static const QIcon icon = []() {
+        QIcon themed = QIcon::fromTheme(QStringLiteral("voltlite"));
+        return themed.isNull() ? QIcon(cachedBoltPixmap()) : themed;
+    }();
     return icon;
 }
 
