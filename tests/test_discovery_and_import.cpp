@@ -165,8 +165,9 @@ void testSmartLifeImporterHelpers() {
     CHECK(SmartLifeImporter::aesGcmDecryptResult(enc1, QStringLiteral("0000000000000000"), &ok).isEmpty() && !ok);
     CHECK(SmartLifeImporter::aesGcmDecryptResult(QStringLiteral("short"), expectedSecret, &ok).isEmpty() && !ok);
     CHECK(SmartLifeImporter::aesGcmDecryptResult(QString{}, expectedSecret, &ok).isEmpty() && !ok);
-    QString tampered = enc1;
-    tampered[tampered.size() - 2] = (tampered[tampered.size() - 2] == 'A') ? 'B' : 'A';
+    QByteArray tamperedRaw = QByteArray::fromBase64(enc1.toLatin1());
+    tamperedRaw[tamperedRaw.size() - 1] = static_cast<char>(tamperedRaw[tamperedRaw.size() - 1] ^ 0x01);
+    const QString tampered = QString::fromLatin1(tamperedRaw.toBase64());
     CHECK(SmartLifeImporter::aesGcmDecryptResult(tampered, expectedSecret, &ok).isEmpty() && !ok);
 
     // restfulSign canonical order, omits empty headers, ignores unknown headers
