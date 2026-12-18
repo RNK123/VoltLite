@@ -57,15 +57,20 @@ class LanIpResolver {
         .where((d) => !HybridDeviceController.isPrivateLanIp(d.ip))
         .toList();
     if (missing.isEmpty) return;
-    final missingIds = missing.map((d) => d.id).toSet();
+    final missingIdByGwId = <String, String>{
+      for (final d in missing)
+        (d.deviceId.isNotEmpty ? d.deviceId : d.id): d.id,
+    };
+    final remainingIds = missing.map((d) => d.id).toSet();
 
     // 1. Passive UDP 6666/6667 discovery burst
     final completer = Completer<void>();
     final sub = TuyaLanDiscovery.discover(
       acquireMulticastLock: acquireMulticastLock,
     ).listen((found) {
-      if (missingIds.remove(found.gwId)) {
-        final current = findDevice(found.gwId);
+      final configId = missingIdByGwId.remove(found.gwId);
+      if (configId != null && remainingIds.remove(configId)) {
+        final current = findDevice(configId);
         if (current != null) {
           onDeviceResolved(
             current.copyWith(
@@ -74,7 +79,7 @@ class LanIpResolver {
             ),
           );
         }
-        if (missingIds.isEmpty && !completer.isCompleted) {
+        if (remainingIds.isEmpty && !completer.isCompleted) {
           completer.complete();
         }
       }
@@ -87,10 +92,10 @@ class LanIpResolver {
     await sub.cancel();
 
     // 2. Fallback: cryptographic TCP 6668 verification across LAN Tuya hosts
-    if (missingIds.isNotEmpty) {
+    if (remainingIds.isNotEmpty) {
       final openHosts = await _sharedLanPort6668Scan();
-      for (final devId in missingIds.toList()) {
-        final current = findDevice(devId);
+      for (final configId in remainingIds.toList()) {
+        final current = findDevice(configId);
         if (current == null) continue;
         final match = await _findMatchingHost(current, openHosts);
         if (match != null) {

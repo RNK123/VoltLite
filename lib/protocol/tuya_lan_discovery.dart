@@ -76,7 +76,15 @@ class TuyaLanDiscovery {
           try {
             releaseLock = await acquireMulticastLock();
           } catch (_) {}
+          if (closed) {
+            try {
+              releaseLock?.call();
+            } catch (_) {}
+            releaseLock = null;
+            return;
+          }
         }
+        if (closed) return;
         await Future.wait([
           bindPort(udpPortPlain, false),
           bindPort(udpPortEncrypted, true),
@@ -93,6 +101,7 @@ class TuyaLanDiscovery {
         try {
           releaseLock?.call();
         } catch (_) {}
+        releaseLock = null;
       },
     );
     return controller.stream;

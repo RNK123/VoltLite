@@ -265,6 +265,7 @@ class MainViewModel extends ChangeNotifier {
   }
 
   void addOrUpdateDevice(DeviceConfig config) {
+    if (_disposed) return;
     final existingIdx = _devices.indexWhere((d) => d.id == config.id);
     final existing = existingIdx >= 0 ? _devices[existingIdx] : null;
     if (existing == config) return;
@@ -505,11 +506,17 @@ class MainViewModel extends ChangeNotifier {
     final gen = ++_phoneSyncClientGen;
     phoneSyncClientState.value = const PhoneSyncSearching();
     unawaited(
-      PhoneSyncClient.discoverPhones().then((peers) {
-        if (gen != _phoneSyncClientGen || _disposed) return;
-        phoneSyncClientState.value =
-            peers.isEmpty ? const PhoneSyncNotFound() : PhoneSyncFound(peers);
-      }),
+      PhoneSyncClient.discoverPhones().then(
+        (peers) {
+          if (gen != _phoneSyncClientGen || _disposed) return;
+          phoneSyncClientState.value =
+              peers.isEmpty ? const PhoneSyncNotFound() : PhoneSyncFound(peers);
+        },
+        onError: (Object err) {
+          if (gen != _phoneSyncClientGen || _disposed) return;
+          phoneSyncClientState.value = PhoneSyncError('$err');
+        },
+      ),
     );
   }
 
@@ -612,6 +619,7 @@ class MainViewModel extends ChangeNotifier {
   }
 
   void _setDevices(List<DeviceConfig> updated) {
+    if (_disposed) return;
     _devices = List<DeviceConfig>.unmodifiable(updated);
     _deviceMap = {for (final d in _devices) d.id: d};
     notifyListeners();
@@ -635,21 +643,30 @@ class MainViewModel extends ChangeNotifier {
 
   Future<void> _syncDeviceStrategies() async {
     final token = _smartLifeToken;
-    if (token == null) return;
-    final activeToken = await SmartLifeImporter.refreshTokenIfNeeded(token, (u) {
-      _smartLifeToken = u;
-      _repository.saveSmartLifeToken(u);
-      notifyListeners();
-    });
+    if (token == null || _disposed) return;
+    final SmartLifeTokenInfo activeToken;
+    try {
+      activeToken = await SmartLifeImporter.refreshTokenIfNeeded(token, (u) {
+        if (_disposed) return;
+        _smartLifeToken = u;
+        _repository.saveSmartLifeToken(u);
+        notifyListeners();
+      });
+    } catch (_) {
+      return;
+    }
+    if (_disposed) return;
     final toSync = _devices
         .where((d) => d.type == DeviceType.rollerShutter && !d.strategySynced)
         .toList();
     for (final dev in toSync) {
+      if (_disposed) return;
       try {
         final st = await SmartLifeImporter.fetchLocalStrategy(
           activeToken,
           dev.deviceId,
         );
+        if (_disposed) return;
         final latest = _deviceMap[dev.id];
         if (latest == null) continue;
         addOrUpdateDevice(
@@ -676,11 +693,14 @@ class MainViewModel extends ChangeNotifier {
       config: config,
       tokenProvider: () => _smartLifeToken,
       onTokenUpdated: (updated) {
+        if (_disposed) return;
         _smartLifeToken = updated;
         _repository.saveSmartLifeToken(updated);
         notifyListeners();
       },
-      onWrongIpOrKey: () => unawaited(_lanResolver.healDevice(config.id)),
+      onWrongIpOrKey: () {
+        if (!_disposed) unawaited(_lanResolver.healDevice(config.id));
+      },
       localOnlyProvider: () => _localOnlyMode,
       isForegroundProvider: () => _isForeground,
     );
@@ -708,7 +728,11 @@ class MainViewModel extends ChangeNotifier {
 
     unawaited(() async {
       await controller.connect();
-      if (warmOnConnect && !_disposed) controller.preWarm(_preWarmResumeMs);
+      if (warmOnConnect &&
+          !_disposed &&
+          identical(_controllers[config.id], controller)) {
+        controller.preWarm(_preWarmResumeMs);
+      }
     }());
   }
 

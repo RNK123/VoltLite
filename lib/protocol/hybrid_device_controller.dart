@@ -60,6 +60,7 @@ class HybridDeviceController implements DeviceController {
     if (client != null) {
       _ensureLocalObserver(client);
       await client.connect();
+      if (_disposed) return;
     }
 
     if (client == null && _localOnlyProvider()) {
@@ -111,27 +112,30 @@ class HybridDeviceController implements DeviceController {
 
     final token = _tokenProvider();
     if (token == null) return;
-    final activeToken = await SmartLifeImporter.refreshTokenIfNeeded(
-      token,
-      _onTokenUpdated,
-    );
     final commands = mapDpsToCloudCommands(dps);
     if (commands.isEmpty) return;
 
     final sw = Stopwatch()..start();
     try {
+      final activeToken = await SmartLifeImporter.refreshTokenIfNeeded(
+        token,
+        _onTokenUpdated,
+      );
+      if (_disposed) return;
       await SmartLifeImporter.sendDeviceCommands(
         activeToken,
         config.deviceId,
         commands,
       );
       sw.stop();
+      if (_disposed) return;
       _state.value = _state.value.copyWith(
         connectionState: ConnectionState.cloud,
         latencyMs: sw.elapsedMilliseconds.clamp(1, 9999),
         errorMessage: null,
       );
     } catch (err) {
+      if (_disposed) return;
       _state.value = _state.value.copyWith(errorMessage: '$err');
     }
   }
@@ -237,17 +241,19 @@ class HybridDeviceController implements DeviceController {
       return;
     }
 
-    final activeToken = await SmartLifeImporter.refreshTokenIfNeeded(
-      token,
-      _onTokenUpdated,
-    );
     final sw = Stopwatch()..start();
     try {
+      final activeToken = await SmartLifeImporter.refreshTokenIfNeeded(
+        token,
+        _onTokenUpdated,
+      );
+      if (_disposed) return;
       final statusMap = await SmartLifeImporter.fetchDeviceStatus(
         activeToken,
         config.deviceId,
       );
       sw.stop();
+      if (_disposed) return;
       final rtt = sw.elapsedMilliseconds.clamp(1, 9999);
       _state.value = DeviceStateReducer.applyCloudStatus(
         _state.value,
@@ -256,6 +262,7 @@ class HybridDeviceController implements DeviceController {
         rtt,
       );
     } catch (err) {
+      if (_disposed) return;
       if (_localClient?.state.value.connectionState !=
           ConnectionState.connected) {
         _state.value = _state.value.copyWith(

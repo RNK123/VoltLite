@@ -38,6 +38,13 @@ class _ActiveSession {
   final Socket socket;
   final SocketFrameReader reader;
   final TuyaKeyMaterial keys;
+  Future<void> _writeTail = Future<void>.value();
+
+  Future<void> runSerializedWrite(Future<void> Function() action) {
+    final next = _writeTail.catchError((_) {}).then((_) => action());
+    _writeTail = next;
+    return next;
+  }
 }
 
 class TuyaLocalClient implements DeviceController {
@@ -129,7 +136,12 @@ class TuyaLocalClient implements DeviceController {
         await _sendControlOnSession(session, dps);
         return;
       } catch (_) {
-        // Fallback to burst queue below.
+        for (final entry in dps.entries) {
+          _pendingDps.putIfAbsent(entry.key, () => entry.value);
+        }
+        _triggerWakeup();
+        if (_running) _ensureLoop();
+        return;
       }
     }
     _pendingDps.addAll(dps);
@@ -391,100 +403,114 @@ class TuyaLocalClient implements DeviceController {
     }
   }
 
-  Future<void> _sendQueryOnSession(_ActiveSession session) async {
-    final seq = _nextSeq();
-    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final Uint8List frame;
-    switch (config.protocolVersion) {
-      case TuyaProtocolVersion.v31:
-        frame = TuyaPacket.encodeV31(
-          seq,
-          TuyaPacket.cmdDpQuery,
-          Uint8List.fromList(
-            utf8.encode(TuyaJsonCodec.buildV31QueryJson(config.deviceId)),
-          ),
-          session.keys.keyBytes,
-        );
-      case TuyaProtocolVersion.v33:
-        frame = TuyaPacket.encodeV33(
-          seq,
-          TuyaPacket.cmdDpQuery,
-          Uint8List.fromList(
-            utf8.encode(TuyaJsonCodec.buildQueryJson(config.deviceId, nowSec)),
-          ),
-          session.keys.keyBytes,
-        );
-      case TuyaProtocolVersion.v34:
-        frame = TuyaPacket.encodeV34(
-          seq,
-          TuyaPacket.cmdDpQueryNew,
-          Uint8List.fromList(
-            utf8.encode(TuyaJsonCodec.buildQueryJson(config.deviceId, nowSec)),
-          ),
-          session.keys.keyBytes,
-        );
-    }
-    _trackSeq(seq);
-    session.socket.add(frame);
-    await session.socket.flush();
-    _lastRadioActivityMs = _nowMs();
+  Future<void> _sendQueryOnSession(_ActiveSession session) {
+    return session.runSerializedWrite(() async {
+      final seq = _nextSeq();
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final Uint8List frame;
+      switch (config.protocolVersion) {
+        case TuyaProtocolVersion.v31:
+          frame = TuyaPacket.encodeV31(
+            seq,
+            TuyaPacket.cmdDpQuery,
+            Uint8List.fromList(
+              utf8.encode(TuyaJsonCodec.buildV31QueryJson(config.deviceId)),
+            ),
+            session.keys.keyBytes,
+          );
+        case TuyaProtocolVersion.v33:
+          frame = TuyaPacket.encodeV33(
+            seq,
+            TuyaPacket.cmdDpQuery,
+            Uint8List.fromList(
+              utf8.encode(TuyaJsonCodec.buildQueryJson(config.deviceId, nowSec)),
+            ),
+            session.keys.keyBytes,
+          );
+        case TuyaProtocolVersion.v34:
+          frame = TuyaPacket.encodeV34(
+            seq,
+            TuyaPacket.cmdDpQueryNew,
+            Uint8List.fromList(
+              utf8.encode(TuyaJsonCodec.buildQueryJson(config.deviceId, nowSec)),
+            ),
+            session.keys.keyBytes,
+          );
+      }
+      _trackSeq(seq);
+      session.socket.add(frame);
+      await session.socket.flush();
+      _lastRadioActivityMs = _nowMs();
+    });
   }
 
   Future<void> _sendControlOnSession(
     _ActiveSession session,
     Map<int, Object?> dps,
-  ) async {
-    final seq = _nextSeq();
-    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final isV34 = config.protocolVersion == TuyaProtocolVersion.v34;
-    final payload = Uint8List.fromList(
-      utf8.encode(
-        TuyaJsonCodec.buildControlJsonIntKeys(
-          config.deviceId,
-          dps,
-          nowSec,
-          isV34: isV34,
-        ),
-      ),
-    );
-    final Uint8List frame;
-    switch (config.protocolVersion) {
-      case TuyaProtocolVersion.v31:
-        frame = TuyaPacket.encodeV31(
-          seq,
-          TuyaPacket.cmdControl,
-          payload,
-          session.keys.keyBytes,
-        );
-      case TuyaProtocolVersion.v33:
-        frame = TuyaPacket.encodeV33(
-          seq,
-          TuyaPacket.cmdControl,
-          payload,
-          session.keys.keyBytes,
-        );
-      case TuyaProtocolVersion.v34:
-        frame = TuyaPacket.encodeV34(
-          seq,
-          TuyaPacket.cmdControlNew,
-          payload,
-          session.keys.keyBytes,
-        );
-    }
-    _lastControlSeq = seq;
-    _lastControlSentMs = _nowMs();
-    _unackedDps = {...?_unackedDps, ...dps};
-    _trackSeq(seq);
-    try {
-      session.socket.add(frame);
-      await session.socket.flush();
-      _lastRadioActivityMs = _nowMs();
-    } catch (e) {
-      for (final entry in dps.entries) {
-        _pendingDps.putIfAbsent(entry.key, () => entry.value);
+  ) {
+    return session.runSerializedWrite(() async {
+      if (!_running || !identical(_activeSession, session)) {
+        throw const SocketException('Session Tuya fermée');
       }
-      rethrow;
-    }
+      final seq = _nextSeq();
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final isV34 = config.protocolVersion == TuyaProtocolVersion.v34;
+      final payload = Uint8List.fromList(
+        utf8.encode(
+          TuyaJsonCodec.buildControlJsonIntKeys(
+            config.deviceId,
+            dps,
+            nowSec,
+            isV34: isV34,
+          ),
+        ),
+      );
+      final Uint8List frame;
+      switch (config.protocolVersion) {
+        case TuyaProtocolVersion.v31:
+          frame = TuyaPacket.encodeV31(
+            seq,
+            TuyaPacket.cmdControl,
+            payload,
+            session.keys.keyBytes,
+          );
+        case TuyaProtocolVersion.v33:
+          frame = TuyaPacket.encodeV33(
+            seq,
+            TuyaPacket.cmdControl,
+            payload,
+            session.keys.keyBytes,
+          );
+        case TuyaProtocolVersion.v34:
+          frame = TuyaPacket.encodeV34(
+            seq,
+            TuyaPacket.cmdControlNew,
+            payload,
+            session.keys.keyBytes,
+          );
+      }
+      final prevUnacked = _unackedDps;
+      final prevControlSeq = _lastControlSeq;
+      final prevControlSentMs = _lastControlSentMs;
+      _lastControlSeq = seq;
+      _lastControlSentMs = _nowMs();
+      _unackedDps = {...?_unackedDps, ...dps};
+      _trackSeq(seq);
+      try {
+        session.socket.add(frame);
+        await session.socket.flush();
+        _lastRadioActivityMs = _nowMs();
+      } catch (e) {
+        _unackedDps = prevUnacked;
+        _lastControlSeq = prevControlSeq;
+        _lastControlSentMs = prevControlSentMs;
+        _pendingSeqSentMs.remove(seq);
+        for (final entry in dps.entries) {
+          _pendingDps.putIfAbsent(entry.key, () => entry.value);
+        }
+        rethrow;
+      }
+    });
   }
 
   bool _handleIncomingFrame(Uint8List frame, TuyaKeyMaterial keys) {

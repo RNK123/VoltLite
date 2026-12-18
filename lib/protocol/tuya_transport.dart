@@ -102,6 +102,12 @@ class SocketFrameReader {
   }
 
   Future<void> dispose() async {
+    _closed = true;
+    final c = _dataReady;
+    if (c != null && !c.isCompleted) {
+      _dataReady = null;
+      c.complete();
+    }
     await _sub.cancel();
   }
 }

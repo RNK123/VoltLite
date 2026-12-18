@@ -228,6 +228,7 @@ class AppUpdateManager {
     }
 
     final authToken = await _resolveAuthToken();
+    if (gen != _jobGen) return;
     final assetUrl = selectDownloadUrl(asset, authToken);
     final checksumUrl = selectDownloadUrl(checksumAsset, authToken);
     final useApiOctet = authToken != null;
@@ -277,8 +278,17 @@ class AppUpdateManager {
         isCancelled: () => gen != _jobGen,
         onProgress: (_, __, ___) {},
       );
+      if (gen != _jobGen) {
+        if (checksumFile.existsSync()) checksumFile.deleteSync();
+        if (targetFile.existsSync()) targetFile.deleteSync();
+        return;
+      }
       final checksumText = await checksumFile.readAsString();
       if (checksumFile.existsSync()) checksumFile.deleteSync();
+      if (gen != _jobGen) {
+        if (targetFile.existsSync()) targetFile.deleteSync();
+        return;
+      }
 
       final expected = parseSha256Sums(checksumText, asset.name);
       if (expected == null) {
@@ -290,6 +300,10 @@ class AppUpdateManager {
         return;
       }
       final actual = await computeSha256(targetFile);
+      if (gen != _jobGen) {
+        if (targetFile.existsSync()) targetFile.deleteSync();
+        return;
+      }
       if (actual.toLowerCase() != expected.toLowerCase()) {
         if (targetFile.existsSync()) targetFile.deleteSync();
         _state.value = UpdateError(
@@ -300,7 +314,6 @@ class AppUpdateManager {
         return;
       }
 
-      if (gen != _jobGen) return;
       _state.value = UpdateReadyToInstall(release: release, file: targetFile);
     } catch (e) {
       if (targetFile.existsSync()) {
