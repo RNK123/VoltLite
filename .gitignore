@@ -1,8 +1,0 @@
-build/
-build-*/
-packaging/pkg/
-packaging/src/
-*.pkg.tar.zst
-
-GEMINI.md
-HANDOFF.md
