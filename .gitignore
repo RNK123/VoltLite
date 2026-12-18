@@ -1,12 +1,24 @@
-build/
-app/build/
-.gradle/
-.kotlin/
-local.properties
+# Android
+android/build/
+android/app/build/
+android/.gradle/
+android/.kotlin/
+android/local.properties
 *.apk
 *.aab
 *.jks
 *.keystore
 
+# Desktop (C++ / CMake / Arch PKGBUILD)
+desktop/build/
+desktop/build-*/
+desktop/packaging/pkg/
+desktop/packaging/src/
+*.pkg.tar.zst
+
+# General / local
+build/
+build-*/
+dist/
 GEMINI.md
 HANDOFF.md

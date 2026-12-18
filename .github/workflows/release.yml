@@ -1,4 +1,4 @@
-name: Release VoltLite (Android APK)
+name: Release VoltLite (Android & Linux Desktop)
 
 on:
   push:
@@ -35,6 +35,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       version_code: ${{ steps.meta.outputs.version_code }}
+      pkgver: ${{ steps.meta.outputs.pkgver }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - name: Checkout repository history and tags
@@ -80,9 +81,9 @@ jobs:
             LAST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1 || true)"
 
             if [[ "$SHOULD_RELEASE" == "true" && "${{ github.event_name }}" == "push" && -n "$LAST_TAG" ]]; then
-              CHANGED="$(git diff --name-only "${LAST_TAG}..HEAD" -- app/ build.gradle settings.gradle gradle.properties gradle/ .github/workflows/release.yml || true)"
+              CHANGED="$(git diff --name-only "${LAST_TAG}..HEAD" -- android/ desktop/ .github/workflows/release.yml || true)"
               if [[ -z "$CHANGED" ]]; then
-                echo "Skipping release: no app/build changes since ${LAST_TAG}."
+                echo "Skipping release: no android/desktop/workflow changes since ${LAST_TAG}."
                 SHOULD_RELEASE="false"
               fi
             fi
@@ -125,6 +126,7 @@ jobs:
           fi
 
           VERSION_CODE=1
+          PKGVER=""
           if [[ "$SHOULD_RELEASE" == "true" ]]; then
             BASE_VER="${RAW_VER%%-*}"
             IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
@@ -139,13 +141,15 @@ jobs:
             if (( VERSION_CODE < 1 )); then
               VERSION_CODE=1
             fi
-            echo "Resolved release: tag=${TAG} version=${RAW_VER} versionCode=${VERSION_CODE} prerelease=${PRERELEASE}"
+            PKGVER="${RAW_VER//-/.}"
+            echo "Resolved release: tag=${TAG} version=${RAW_VER} versionCode=${VERSION_CODE} pkgver=${PKGVER} prerelease=${PRERELEASE}"
           fi
 
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${RAW_VER}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "pkgver=${PKGVER}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
   android:
@@ -179,6 +183,7 @@ jobs:
           fi
 
       - name: Run unit tests and build Release APK
+        working-directory: android
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -190,10 +195,10 @@ jobs:
             -PappVersionName="${{ needs.version.outputs.version }}" \
             -PappVersionCode="${{ needs.version.outputs.version_code }}" \
             testDebugUnitTest assembleRelease
-          mkdir -p dist
+          mkdir -p ../dist
           cp app/build/outputs/apk/release/VoltLite-release.apk \
-            "dist/VoltLite-${{ needs.version.outputs.version }}-android.apk"
-          ls -lh dist/
+            "../dist/VoltLite-${{ needs.version.outputs.version }}-android.apk"
+          ls -lh ../dist/
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
@@ -201,9 +206,89 @@ jobs:
           name: android-apk
           path: dist/VoltLite-*-android.apk
 
+  cachyos:
+    name: CachyOS / Arch Package (.pkg.tar.zst)
+    needs: version
+    if: needs.version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Install Arch/CachyOS build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git cmake ninja pkgconf qt6-base qrencode openssl
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and test CachyOS x86_64_v3 package with makepkg
+        env:
+          PKGVER: ${{ needs.version.outputs.pkgver }}
+        run: |
+          set -euo pipefail
+          useradd -m -s /bin/bash builder
+          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" desktop/packaging/PKGBUILD
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su - builder -c "cd '$GITHUB_WORKSPACE/desktop/packaging' && QT_QPA_PLATFORM=offscreen MAKEFLAGS='-j$(nproc)' makepkg -f --noconfirm"
+          mkdir -p dist
+          cp desktop/packaging/voltlite-*.pkg.tar.* dist/
+          cp desktop/packaging/PKGBUILD dist/
+          ls -lh dist/
+
+      - name: Upload CachyOS package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cachyos-package
+          path: |
+            dist/voltlite-*.pkg.tar.*
+            dist/PKGBUILD
+
+  linux:
+    name: Linux x86_64 Tarball
+    needs: version
+    if: needs.version.outputs.should_release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config qt6-base-dev libssl-dev libqrencode-dev
+
+      - name: Configure, build, and run CTest suite
+        run: |
+          cmake -S desktop -B desktop/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVOLTLITE_MARCH=x86-64-v2 \
+            -DVOLTLITE_TUNE=generic \
+            -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build desktop/build -j"$(nproc)"
+          QT_QPA_PLATFORM=offscreen ctest --test-dir desktop/build --output-on-failure
+
+      - name: Package Linux x86_64 tarball
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          STAGE="dist/VoltLite-Desktop-${VERSION}-linux-x86_64"
+          mkdir -p "${STAGE}"
+          DESTDIR="${PWD}/${STAGE}" cmake --install desktop/build
+          cp README.md "${STAGE}/"
+          if [ -f LICENSE ]; then cp LICENSE "${STAGE}/"; fi
+          tar -C dist -czf "dist/VoltLite-Desktop-${VERSION}-linux-x86_64.tar.gz" "VoltLite-Desktop-${VERSION}-linux-x86_64"
+          ls -lh dist/
+
+      - name: Upload Linux tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-tarball
+          path: dist/VoltLite-Desktop-*-linux-x86_64.tar.gz
+
   publish:
     name: Publish GitHub Release
-    needs: [version, android]
+    needs: [version, android, cachyos, linux]
     if: needs.version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -218,7 +303,7 @@ jobs:
       - name: Generate SHA256SUMS
         working-directory: release-assets
         run: |
-          sha256sum VoltLite-* > SHA256SUMS.txt
+          sha256sum VoltLite-* voltlite-*.pkg.tar.* PKGBUILD > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish Release
@@ -231,8 +316,21 @@ jobs:
           make_latest: ${{ needs.version.outputs.prerelease == 'true' && 'false' || 'true' }}
           generate_release_notes: true
           body: |
-            ## Installation Android (APK)
+            ## Installation
+
+            ### Android (APK)
             Téléchargez et installez `VoltLite-${{ needs.version.outputs.version }}-android.apk` (Android 9+ / API 28+).
+
+            ### CachyOS / Arch Linux (`x86_64_v3`)
+            ```bash
+            sudo pacman -U voltlite-${{ needs.version.outputs.pkgver }}-1-x86_64.pkg.tar.zst
+            ```
+            *(ou recompilez localement depuis `desktop/packaging/` avec le `PKGBUILD` fourni : `makepkg -si`)*
+
+            ### Linux x86_64 (archive générique)
+            Décompressez `VoltLite-Desktop-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz` et lancez `usr/bin/voltlite` (nécessite Qt6, OpenSSL et libqrencode).
           files: |
             release-assets/VoltLite-*
+            release-assets/voltlite-*.pkg.tar.*
+            release-assets/PKGBUILD
             release-assets/SHA256SUMS.txt
