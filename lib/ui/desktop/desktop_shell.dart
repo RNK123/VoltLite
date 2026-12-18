@@ -226,7 +226,15 @@ class _DesktopShellState extends State<DesktopShell> {
                               viewModel: vm,
                             ),
                             onOpenUpdate: () {
-                              vm.checkForUpdatesManual();
+                              final current = vm.updateState.value;
+                              final hasActive = current is UpdateAvailable ||
+                                  current is UpdateChecking ||
+                                  current is UpdateDownloading ||
+                                  current is UpdateVerifying ||
+                                  current is UpdateReadyToInstall;
+                              if (!hasActive) {
+                                vm.checkForUpdatesManual();
+                              }
                               showUpdateDialog(
                                 context: context,
                                 viewModel: vm,

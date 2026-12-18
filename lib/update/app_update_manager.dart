@@ -133,30 +133,44 @@ class AppUpdateManager {
   AppUpdateManager({
     required this.platform,
     int Function()? clock,
-  }) : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch);
+    String? apiUrl,
+  })  : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
+        _apiUrl = apiUrl ?? githubApiUrl;
 
   static const String githubApiUrl =
       'https://api.github.com/repos/RNK123/VoltLite/releases/latest';
   static const String keySkippedVersion = 'skipped_update_version';
   static const String keyLastCheckMs = 'last_update_check_ms';
   static const String keyGithubToken = 'github_update_token';
+  static const String keyLastEtag = 'last_update_etag';
+  static const String keyCachedRelease = 'last_update_release_cache';
   static const int autoCheckIntervalMs = 6 * 60 * 60 * 1000;
   static const int maxAssetDownloadBytes = 256 * 1024 * 1024;
   static const int maxChecksumDownloadBytes = 1024 * 1024;
   static const String _octetStreamMime = 'application/octet-stream';
   static const int _maxRedirects = 5;
-  static const int _httpTimeoutMs = 10000;
+  static const int _httpTimeoutMs = 5000;
+  static const int _checkTotalTimeoutMs = 8000;
   static const int _downloadReadTimeoutMs = 30000;
   static const int _progressThrottleMs = 100;
 
   final VoltPlatform platform;
   final int Function() _clock;
+  final String _apiUrl;
   final ValueNotifier<UpdateState> _state = ValueNotifier(const UpdateIdle());
 
   ValueListenable<UpdateState> get state => _state;
   String get currentVersion => platform.appVersion;
 
   int _jobGen = 0;
+  HttpClient? _httpClient;
+  bool _lastReleaseUsedAuth = false;
+
+  HttpClient _getClient() {
+    return _httpClient ??= (HttpClient()
+      ..connectionTimeout = const Duration(milliseconds: _httpTimeoutMs)
+      ..idleTimeout = const Duration(seconds: 15));
+  }
 
   Future<void> checkForUpdate({bool force = false}) async {
     final gen = ++_jobGen;
@@ -227,7 +241,7 @@ class AppUpdateManager {
       return;
     }
 
-    final authToken = await _resolveAuthToken();
+    final authToken = _lastReleaseUsedAuth ? await _resolveAuthToken() : _storedAuthToken();
     if (gen != _jobGen) return;
     final assetUrl = selectDownloadUrl(asset, authToken);
     final checksumUrl = selectDownloadUrl(checksumAsset, authToken);
@@ -365,6 +379,8 @@ class AppUpdateManager {
     } else {
       platform.store.putString(keyGithubToken, cleaned);
     }
+    platform.store.remove(keyLastEtag);
+    platform.store.remove(keyCachedRelease);
     await checkForUpdate(force: true);
   }
 
@@ -378,23 +394,97 @@ class AppUpdateManager {
 
   void close() {
     _jobGen++;
+    _httpClient?.close(force: true);
+    _httpClient = null;
+  }
+
+  String? _storedAuthToken() {
+    final stored = platform.store.getString(keyGithubToken)?.trim();
+    return (stored != null && stored.isNotEmpty) ? stored : null;
   }
 
   Future<String?> _resolveAuthToken() async {
-    final stored = platform.store.getString(keyGithubToken)?.trim();
-    if (stored != null && stored.isNotEmpty) return stored;
+    final stored = _storedAuthToken();
+    if (stored != null) return stored;
     final resolved = (await platform.resolveGitHubToken())?.trim();
     return (resolved != null && resolved.isNotEmpty) ? resolved : null;
   }
 
   Future<AppReleaseInfo> _fetchLatestRelease() async {
-    final token = await _resolveAuthToken();
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(milliseconds: _httpTimeoutMs);
-    try {
-      final req = await client
-          .getUrl(Uri.parse(githubApiUrl))
-          .timeout(const Duration(milliseconds: _httpTimeoutMs));
+    final storedToken = _storedAuthToken();
+    final cachedEtag = platform.store.getString(keyLastEtag)?.trim();
+    final cachedJson = platform.store.getString(keyCachedRelease);
+    final canUseEtag = cachedEtag != null &&
+        cachedEtag.isNotEmpty &&
+        cachedJson != null &&
+        cachedJson.isNotEmpty;
+
+    // Try unauthenticated first when no token is explicitly saved: public
+    // GitHub releases are served from Fastly CDN edge cache (~60-120 ms) and
+    // avoid spawning `gh auth token` + bypassing the CDN with a Bearer header.
+    var token = storedToken;
+    var result = await _requestLatestRelease(
+      token: token,
+      etag: canUseEtag ? cachedEtag : null,
+    );
+
+    if ((result.statusCode == HttpStatus.unauthorized ||
+            result.statusCode == HttpStatus.forbidden ||
+            result.statusCode == HttpStatus.notFound) &&
+        token == null) {
+      final fallback = (await platform.resolveGitHubToken())?.trim();
+      if (fallback != null && fallback.isNotEmpty) {
+        token = fallback;
+        result = await _requestLatestRelease(token: token, etag: null);
+      }
+    }
+
+    final code = result.statusCode;
+    if (code == HttpStatus.notModified && canUseEtag) {
+      try {
+        _lastReleaseUsedAuth = token != null;
+        return parseReleaseJson(cachedJson, isDesktop: platform.isDesktop);
+      } catch (_) {
+        // Corrupted cache entry: refetch without ETag.
+        platform.store.remove(keyLastEtag);
+        platform.store.remove(keyCachedRelease);
+        result = await _requestLatestRelease(token: token, etag: null);
+      }
+    }
+
+    final finalCode = result.statusCode;
+    if (finalCode == HttpStatus.unauthorized ||
+        finalCode == HttpStatus.forbidden ||
+        finalCode == HttpStatus.notFound) {
+      final hint = token == null
+          ? 'Le dépôt GitHub VoltLite est privé ou inaccessible sans authentification (HTTP $finalCode). '
+              'Renseignez un jeton GitHub (lecture seule) ci-dessous, ou passez le dépôt en public.'
+          : 'Accès GitHub refusé (HTTP $finalCode). Vérifiez que votre jeton GitHub dispose de l\'accès en lecture au dépôt.';
+      throw GitHubAuthRequiredException(hint);
+    }
+    if (finalCode != HttpStatus.ok) {
+      throw StateError(
+        'Erreur GitHub (HTTP $finalCode) lors de la vérification des mises à jour.',
+      );
+    }
+
+    final release = parseReleaseJson(result.body, isDesktop: platform.isDesktop);
+    _lastReleaseUsedAuth = token != null;
+    final newEtag = result.etag?.trim();
+    if (newEtag != null && newEtag.isNotEmpty) {
+      platform.store.putString(keyLastEtag, newEtag);
+      platform.store.putString(keyCachedRelease, encodeReleaseCacheJson(release));
+    }
+    return release;
+  }
+
+  Future<({int statusCode, String body, String? etag})> _requestLatestRelease({
+    required String? token,
+    required String? etag,
+  }) async {
+    final client = _getClient();
+    return () async {
+      final req = await client.getUrl(Uri.parse(_apiUrl));
       req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
       req.headers.set(
         HttpHeaders.userAgentHeader,
@@ -403,29 +493,51 @@ class AppUpdateManager {
       if (token != null) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
-      final resp = await req
-          .close()
-          .timeout(const Duration(milliseconds: _httpTimeoutMs));
-      final body = await resp.transform(utf8.decoder).join();
+      if (etag != null && etag.isNotEmpty) {
+        req.headers.set(HttpHeaders.ifNoneMatchHeader, etag);
+      }
+      final resp = await req.close();
       final code = resp.statusCode;
-      if (code == HttpStatus.unauthorized ||
-          code == HttpStatus.forbidden ||
-          code == HttpStatus.notFound) {
-        final hint = token == null
-            ? 'Le dépôt GitHub VoltLite est privé ou inaccessible sans authentification (HTTP $code). '
-                'Renseignez un jeton GitHub (lecture seule) ci-dessous, ou passez le dépôt en public.'
-            : 'Accès GitHub refusé (HTTP $code). Vérifiez que votre jeton GitHub dispose de l\'accès en lecture au dépôt.';
-        throw GitHubAuthRequiredException(hint);
+      final respEtag = resp.headers.value(HttpHeaders.etagHeader);
+      if (code == HttpStatus.notModified) {
+        await resp.drain<void>();
+        return (statusCode: code, body: '', etag: respEtag);
       }
-      if (code != HttpStatus.ok) {
-        throw StateError(
-          'Erreur GitHub (HTTP $code) lors de la vérification des mises à jour.',
-        );
-      }
-      return parseReleaseJson(body, isDesktop: platform.isDesktop);
-    } finally {
-      client.close(force: true);
-    }
+      final body = await resp.transform(utf8.decoder).join();
+      return (statusCode: code, body: body, etag: respEtag);
+    }().timeout(
+      const Duration(milliseconds: _checkTotalTimeoutMs),
+      onTimeout: () => throw TimeoutException(
+        'Délai dépassé lors de la recherche de mise à jour.',
+      ),
+    );
+  }
+
+  static String encodeReleaseCacheJson(AppReleaseInfo release) {
+    final assets = <Map<String, dynamic>>[
+      if (release.asset != null)
+        {
+          'name': release.asset!.name,
+          'browser_download_url': release.asset!.downloadUrl,
+          'url': release.asset!.apiUrl,
+          'size': release.asset!.sizeBytes,
+        },
+      if (release.checksumAsset != null)
+        {
+          'name': release.checksumAsset!.name,
+          'browser_download_url': release.checksumAsset!.downloadUrl,
+          'url': release.checksumAsset!.apiUrl,
+          'size': release.checksumAsset!.sizeBytes,
+        },
+    ];
+    return jsonEncode({
+      'tag_name': release.tagName,
+      'name': release.title,
+      'body': release.releaseNotes,
+      'html_url': release.htmlUrl,
+      'published_at': release.publishedAt,
+      'assets': assets,
+    });
   }
 
   Future<void> _downloadToFile({
