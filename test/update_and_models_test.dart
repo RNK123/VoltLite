@@ -156,6 +156,128 @@ abcdef0123456789  *dist/VoltLite-2.0.0-linux-x86_64.tar.gz
       expect(File('${bundleRoot.path}/lib/libapp.so').existsSync(), isTrue);
       expect(File('${tmp.path}/escape.txt').existsSync(), isFalse);
     });
+
+    test('checkForUpdate tries unauthenticated first and reuses ETag 304 cache',
+        () async {
+      var resolveTokenCalls = 0;
+      var requestCount = 0;
+      String? lastAuthHeader;
+      String? lastIfNoneMatch;
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      final payload = jsonEncode({
+        'tag_name': 'v2.4.0',
+        'name': 'VoltLite v2.4.0',
+        'body': 'Fast update check',
+        'html_url': 'https://github.com/RNK123/VoltLite/releases/tag/v2.4.0',
+        'published_at': '2026-12-18T00:00:00Z',
+        'assets': [
+          {
+            'name': 'VoltLite-2.4.0-linux-x86_64.tar.gz',
+            'browser_download_url':
+                'https://github.com/RNK123/VoltLite/releases/download/v2.4.0/VoltLite-2.4.0-linux-x86_64.tar.gz',
+            'url': 'https://api.github.com/repos/RNK123/VoltLite/releases/assets/10',
+            'size': 123456,
+          },
+          {
+            'name': 'SHA256SUMS.txt',
+            'browser_download_url':
+                'https://github.com/RNK123/VoltLite/releases/download/v2.4.0/SHA256SUMS.txt',
+            'url': 'https://api.github.com/repos/RNK123/VoltLite/releases/assets/11',
+            'size': 128,
+          },
+        ],
+      });
+
+      server.listen((req) {
+        requestCount++;
+        lastAuthHeader = req.headers.value(HttpHeaders.authorizationHeader);
+        lastIfNoneMatch = req.headers.value(HttpHeaders.ifNoneMatchHeader);
+        if (lastIfNoneMatch == '"etag-v240"') {
+          req.response.statusCode = HttpStatus.notModified;
+          req.response.close();
+          return;
+        }
+        req.response
+          ..statusCode = HttpStatus.ok
+          ..headers.set(HttpHeaders.etagHeader, '"etag-v240"')
+          ..write(payload)
+          ..close();
+      });
+
+      final platform = _FakeUpdatePlatform(
+        version: '2.3.1',
+        onResolveToken: () async {
+          resolveTokenCalls++;
+          return 'ghp_should_not_be_called';
+        },
+      );
+      final manager = AppUpdateManager(
+        platform: platform,
+        apiUrl: 'http://${server.address.address}:${server.port}/releases/latest',
+      );
+      addTearDown(manager.close);
+
+      await manager.checkForUpdate(force: true);
+      expect(resolveTokenCalls, 0);
+      expect(lastAuthHeader, isNull);
+      expect(manager.state.value, isA<UpdateAvailable>());
+      expect((manager.state.value as UpdateAvailable).release.version, '2.4.0');
+
+      await manager.checkForUpdate(force: true);
+      expect(requestCount, 2);
+      expect(lastIfNoneMatch, '"etag-v240"');
+      expect(resolveTokenCalls, 0);
+      expect(manager.state.value, isA<UpdateAvailable>());
+      expect((manager.state.value as UpdateAvailable).release.asset?.name,
+          'VoltLite-2.4.0-linux-x86_64.tar.gz');
+    });
+
+    test('checkForUpdate falls back to resolveGitHubToken on 404', () async {
+      var resolveTokenCalls = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      server.listen((req) {
+        final auth = req.headers.value(HttpHeaders.authorizationHeader);
+        if (auth != 'Bearer ghp_fallback_token') {
+          req.response
+            ..statusCode = HttpStatus.notFound
+            ..close();
+          return;
+        }
+        req.response
+          ..statusCode = HttpStatus.ok
+          ..write(jsonEncode({
+            'tag_name': 'v2.3.1',
+            'name': 'VoltLite v2.3.1',
+            'body': '',
+            'html_url': 'https://github.com/RNK123/VoltLite/releases/tag/v2.3.1',
+            'published_at': '2026-12-18T00:00:00Z',
+            'assets': const <Object>[],
+          }))
+          ..close();
+      });
+
+      final platform = _FakeUpdatePlatform(
+        version: '2.3.1',
+        onResolveToken: () async {
+          resolveTokenCalls++;
+          return 'ghp_fallback_token';
+        },
+      );
+      final manager = AppUpdateManager(
+        platform: platform,
+        apiUrl: 'http://${server.address.address}:${server.port}/releases/latest',
+      );
+      addTearDown(manager.close);
+
+      await manager.checkForUpdate(force: true);
+      expect(resolveTokenCalls, 1);
+      expect(manager.state.value, isA<UpdateUpToDate>());
+    });
   });
 
   group('DeviceModels, DeviceRepository & DiagnosticLog', () {
@@ -218,4 +340,48 @@ abcdef0123456789  *dist/VoltLite-2.0.0-linux-x86_64.tar.gz
       expect(File('${logFile.path}.1').existsSync(), isTrue);
     });
   });
+}
+
+class _FakeUpdatePlatform extends VoltPlatform {
+  _FakeUpdatePlatform({
+    required this.version,
+    this.onResolveToken,
+  });
+
+  final String version;
+  final Future<String?> Function()? onResolveToken;
+  final MemoryKeyValueStore _store = MemoryKeyValueStore();
+
+  @override
+  bool get isDesktop => true;
+
+  @override
+  String get appVersion => version;
+
+  @override
+  Directory get logDir => Directory.systemTemp;
+
+  @override
+  Directory get updateCacheDir => Directory.systemTemp;
+
+  @override
+  KeyValueStore get store => _store;
+
+  @override
+  Future<String> installDownloadedUpdate(File file, String releaseTag) async =>
+      'ok';
+
+  @override
+  Future<bool> openUrl(String url) async => true;
+
+  @override
+  Future<bool> saveQrAndOpenCompanionApp(
+    String content,
+    CompanionApp app,
+  ) async =>
+      true;
+
+  @override
+  Future<String?> resolveGitHubToken() async =>
+      onResolveToken != null ? onResolveToken!() : null;
 }

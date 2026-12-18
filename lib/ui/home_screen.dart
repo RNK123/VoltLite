@@ -461,7 +461,15 @@ class _HomeOptionsSheet extends StatelessWidget {
                           ),
                     onTap: () {
                       Navigator.of(context).pop();
-                      viewModel.checkForUpdatesManual();
+                      final current = viewModel.updateState.value;
+                      final hasActive = current is UpdateAvailable ||
+                          current is UpdateChecking ||
+                          current is UpdateDownloading ||
+                          current is UpdateVerifying ||
+                          current is UpdateReadyToInstall;
+                      if (!hasActive) {
+                        viewModel.checkForUpdatesManual();
+                      }
                       showUpdateDialog(
                         context: parentContext,
                         viewModel: viewModel,

@@ -138,25 +138,39 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   Widget _buildBody(MainViewModel vm, UpdateState state) {
     switch (state) {
       case UpdateChecking():
-        return const Padding(
-          padding: EdgeInsets.symmetric(vertical: 8),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: VoltColors.accentAmber,
-                ),
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: VoltColors.accentAmber,
+                    ),
+                  ),
+                  SizedBox(width: 12),
+                  Text(
+                    'Recherche de mise à jour…',
+                    style: TextStyle(color: VoltColors.textSecondary),
+                  ),
+                ],
               ),
-              SizedBox(width: 12),
-              Text(
-                'Recherche de mise à jour…',
-                style: TextStyle(color: VoltColors.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => _handleClose(state),
+                child: const Text('Annuler'),
               ),
-            ],
-          ),
+            ),
+          ],
         );
 
       case UpdateUpToDate():
