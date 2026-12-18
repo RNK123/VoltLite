@@ -94,7 +94,7 @@ void _setSurfaceSize(WidgetTester tester, Size size) {
 
 void main() {
   group('DesktopShell UI', () {
-    testWidgets('renders sidebar, sections, and all device cards at 1280x800',
+    testWidgets('renders single-page workspace, room chips, and unified grid at 1280x800',
         (tester) async {
       _setSurfaceSize(tester, const Size(1280, 800));
       final vm = _createSeededViewModel();
@@ -109,15 +109,20 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('VoltLite'), findsOneWidget);
-      expect(find.text('Tous les appareils'), findsWidgets);
+      // Room filter chips shown when >1 room
+      expect(find.text('Tous'), findsOneWidget);
       expect(find.text('Bureau'), findsWidgets);
       expect(find.text('Salon'), findsWidgets);
-      expect(find.text('PRISES & INTERRUPTEURS'), findsOneWidget);
-      expect(find.text('MULTIPRISES & CANAUX'), findsOneWidget);
-      expect(find.text('VOLETS ROULANTS'), findsOneWidget);
+      // No old 3-category section headers
+      expect(find.text('PRISES & INTERRUPTEURS'), findsNothing);
+      expect(find.text('MULTIPRISES & CANAUX'), findsNothing);
+      expect(find.text('VOLETS ROULANTS'), findsNothing);
+      // Unified grid shows all devices
       expect(find.text('Lampe Bureau'), findsOneWidget);
       expect(find.text('Multiprise Bureau'), findsOneWidget);
       expect(find.text('Volet Salon'), findsOneWidget);
+      // Circular power button tooltip on power strip
+      expect(find.byTooltip('Tout allumer'), findsOneWidget);
     });
 
     testWidgets('selecting a device opens and closes the right inspector panel',
@@ -149,7 +154,7 @@ void main() {
       expect(find.text('DIAGNOSTIC RÉSEAU'), findsNothing);
     });
 
-    testWidgets('filters by room in sidebar and by search query in header',
+    testWidgets('filters by room chips and by on-demand search in header',
         (tester) async {
       _setSurfaceSize(tester, const Size(1280, 800));
       final vm = _createSeededViewModel();
@@ -169,9 +174,14 @@ void main() {
       expect(find.text('Volet Salon'), findsOneWidget);
       expect(find.text('Lampe Bureau'), findsNothing);
 
-      await tester.tap(find.text('Tous les appareils').first);
+      await tester.tap(find.text('Tous').first);
       await tester.pumpAndSettle();
       expect(find.text('Lampe Bureau'), findsOneWidget);
+
+      // Search is on-demand: open via header toggle
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.byTooltip('Rechercher (Ctrl+K)'));
+      await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField), 'Multiprise');
       await tester.pumpAndSettle();

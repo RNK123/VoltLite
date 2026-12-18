@@ -255,8 +255,8 @@ class _InspectorSectionTitle extends StatelessWidget {
         Text(
           text,
           style: const TextStyle(
-            color: VoltColors.textMuted,
-            fontSize: 10.5,
+            color: VoltColors.textSecondary,
+            fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.9,
           ),
@@ -320,7 +320,7 @@ class _InspectorSmartPlugBody extends StatelessWidget {
                       style: TextStyle(
                         color: isOn
                             ? VoltColors.accentAmber
-                            : VoltColors.textMuted,
+                            : VoltColors.textSecondary,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.8,
@@ -342,42 +342,49 @@ class _InspectorSmartPlugBody extends StatelessWidget {
                   ],
                 ),
               ),
-              MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  onTap: () {
-                    HapticFeedback.mediumImpact();
-                    onToggle();
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
+              Tooltip(
+                message: isOn ? 'Éteindre' : 'Allumer',
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: isOn
+                        ? VoltColors.accentAmber
+                        : VoltColors.surfaceElevated,
+                    shape: BoxShape.circle,
+                    border: Border.all(
                       color: isOn
-                          ? VoltColors.accentAmber
-                          : VoltColors.surfaceMuted,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isOn
-                            ? VoltColors.amber65
-                            : VoltColors.borderStrong,
-                      ),
-                      boxShadow: isOn
-                          ? const [
-                              BoxShadow(
-                                color: VoltColors.amber28,
-                                blurRadius: 14,
-                              ),
-                            ]
-                          : null,
+                          ? VoltColors.amber65
+                          : VoltColors.borderStrong,
+                      width: 1.2,
                     ),
-                    child: Icon(
-                      Icons.power_settings_new_rounded,
-                      size: 22,
-                      color: isOn
-                          ? VoltColors.background
-                          : VoltColors.textSecondary,
+                    boxShadow: isOn
+                        ? const [
+                            BoxShadow(
+                              color: VoltColors.amber35,
+                              blurRadius: 14,
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    shape: const CircleBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.mediumImpact();
+                        onToggle();
+                      },
+                      customBorder: const CircleBorder(),
+                      child: Icon(
+                        Icons.power_settings_new_rounded,
+                        size: 22,
+                        color: isOn
+                            ? VoltColors.background
+                            : VoltColors.textPrimary,
+                      ),
                     ),
                   ),
                 ),
@@ -440,7 +447,7 @@ class _InspectorSmartPlugBody extends StatelessWidget {
             style: TextStyle(
               color: countdownSec > 0
                   ? VoltColors.accentAmber
-                  : VoltColors.textMuted,
+                  : VoltColors.textSecondary,
               fontSize: 12,
               fontWeight: FontWeight.w600,
               fontFeatures: const [FontFeature.tabularFigures()],
@@ -504,62 +511,104 @@ class _InspectorMultiChannelBody extends StatelessWidget {
         .length;
     final unit = config.type == DeviceType.powerStrip ? 'prises' : 'canaux';
 
+    final isAnyOn = activeCount > 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: VoltColors.surface,
-            borderRadius: BorderRadius.circular(12),
+            color: isAnyOn ? VoltColors.surfaceElevated : VoltColors.surface,
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color:
-                  activeCount > 0 ? VoltColors.amber35 : VoltColors.border,
+              color: isAnyOn ? VoltColors.amber35 : VoltColors.border,
             ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    '$activeCount / ${config.channels.length} $unit actives',
-                    style: const TextStyle(
-                      color: VoltColors.textPrimary,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: [FontFeature.tabularFigures()],
+            boxShadow: isAnyOn
+                ? const [
+                    BoxShadow(
+                      color: VoltColors.amber08,
+                      blurRadius: 14,
+                      offset: Offset(0, 4),
                     ),
-                  ),
-                  const Spacer(),
-                  if (activeCount > 0)
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
-                        color: VoltColors.accentAmber,
-                        shape: BoxShape.circle,
+                  ]
+                : null,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isAnyOn ? 'ALIMENTATION ACTIVE' : 'TOUT ÉTEINT',
+                      style: TextStyle(
+                        color: isAnyOn
+                            ? VoltColors.accentAmber
+                            : VoltColors.textSecondary,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.8,
                       ),
                     ),
-                ],
+                    const SizedBox(height: 4),
+                    Text(
+                      '$activeCount / ${config.channels.length} $unit actives',
+                      style: const TextStyle(
+                        color: VoltColors.textPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => onToggleAll(false),
-                      child: const Text('Tout éteindre'),
+              Tooltip(
+                message: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: isAnyOn
+                        ? VoltColors.accentAmber
+                        : VoltColors.surfaceElevated,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: isAnyOn
+                          ? VoltColors.amber65
+                          : VoltColors.borderStrong,
+                      width: 1.2,
+                    ),
+                    boxShadow: isAnyOn
+                        ? const [
+                            BoxShadow(
+                              color: VoltColors.amber35,
+                              blurRadius: 12,
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    shape: const CircleBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.mediumImpact();
+                        onToggleAll(!isAnyOn);
+                      },
+                      customBorder: const CircleBorder(),
+                      child: Icon(
+                        Icons.power_settings_new_rounded,
+                        size: 20,
+                        color: isAnyOn
+                            ? VoltColors.background
+                            : VoltColors.textPrimary,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () => onToggleAll(true),
-                      child: const Text('Tout allumer'),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
           ),
@@ -579,132 +628,6 @@ class _InspectorMultiChannelBody extends StatelessWidget {
           const SizedBox(height: 6),
         ],
       ],
-    );
-  }
-}
-
-class _InspectorChannelRow extends StatefulWidget {
-  const _InspectorChannelRow({
-    required this.channel,
-    required this.isOn,
-    required this.onToggle,
-    required this.onRename,
-  });
-
-  final ChannelConfig channel;
-  final bool isOn;
-  final VoidCallback onToggle;
-  final VoidCallback onRename;
-
-  @override
-  State<_InspectorChannelRow> createState() => _InspectorChannelRowState();
-}
-
-class _InspectorChannelRowState extends State<_InspectorChannelRow> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final on = widget.isOn;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onToggle,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 130),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: on
-                ? VoltColors.surfaceElevated
-                : (_hovered ? VoltColors.surfaceCardHover : VoltColors.surface),
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(
-              color: on
-                  ? VoltColors.amber50
-                  : (_hovered ? VoltColors.borderStrong : VoltColors.border),
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: on ? VoltColors.accentAmber : VoltColors.textMuted,
-                  shape: BoxShape.circle,
-                  boxShadow: on
-                      ? const [
-                          BoxShadow(
-                            color: VoltColors.amber50,
-                            blurRadius: 6,
-                          ),
-                        ]
-                      : null,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.channel.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: on
-                            ? VoltColors.textPrimary
-                            : VoltColors.textSecondary,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text(
-                      'DP ${widget.channel.dpId} · ${on ? 'Allumé' : 'Éteint'}',
-                      style: const TextStyle(
-                        color: VoltColors.textMuted,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              AnimatedOpacity(
-                opacity: _hovered ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 110),
-                child: _InspectorIconBtn(
-                  icon: Icons.edit_rounded,
-                  tooltip: 'Renommer ${widget.channel.name}',
-                  size: 15,
-                  onTap: widget.onRename,
-                ),
-              ),
-              const SizedBox(width: 6),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                width: 36,
-                height: 20,
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  color: on ? VoltColors.accentAmber : VoltColors.border,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                alignment: on ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: on ? VoltColors.background : VoltColors.textPrimary,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

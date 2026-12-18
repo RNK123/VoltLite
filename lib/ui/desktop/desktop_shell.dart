@@ -2,14 +2,15 @@ import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:flutter/services.dart';
 
 import '../../model/device_models.dart';
+import '../../update/app_update_manager.dart';
 import '../../viewmodel/main_viewmodel.dart';
 import '../add_device_screen.dart';
 import '../home_dialogs.dart';
 import '../theme/volt_theme.dart';
 import '../update_dialog.dart';
+import '../volt_components.dart';
 import 'desktop_device_cards.dart';
 import 'desktop_inspector_panel.dart';
-import 'desktop_sidebar.dart';
 
 part 'desktop_workspace.dart';
 
@@ -29,7 +30,7 @@ class _DesktopShellState extends State<DesktopShell> {
   final _searchCtrl = TextEditingController();
   final _searchFocus = FocusNode();
   String _searchQuery = '';
-  bool _activeOnly = false;
+  bool _searchOpen = false;
   String? _selectedDeviceId;
 
   @override
@@ -46,6 +47,22 @@ class _DesktopShellState extends State<DesktopShell> {
     });
   }
 
+  void _openSearch() {
+    setState(() => _searchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
+  void _closeSearch() {
+    _searchCtrl.clear();
+    _searchFocus.unfocus();
+    setState(() {
+      _searchQuery = '';
+      _searchOpen = false;
+    });
+  }
+
   void _openAddEditModal({String? existingDeviceId}) {
     showAddEditDeviceDialog(
       context: context,
@@ -58,12 +75,29 @@ class _DesktopShellState extends State<DesktopShell> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Supprimer l\'appareil ?'),
-        content: Text('« ${config.name} » sera retiré de VoltLite.'),
+        backgroundColor: VoltColors.surface,
+        title: const Text(
+          'Supprimer l\'appareil ?',
+          style: TextStyle(
+            color: VoltColors.textPrimary,
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: Text(
+          '« ${config.name} » sera retiré de VoltLite.',
+          style: const TextStyle(
+            color: VoltColors.textSecondary,
+            fontSize: 13.5,
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Annuler'),
+            child: const Text(
+              'Annuler',
+              style: TextStyle(color: VoltColors.textSecondary),
+            ),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -85,10 +119,8 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   void _handleEscape() {
-    if (_searchFocus.hasFocus || _searchQuery.isNotEmpty) {
-      _searchCtrl.clear();
-      setState(() => _searchQuery = '');
-      _searchFocus.unfocus();
+    if (_searchOpen || _searchFocus.hasFocus || _searchQuery.isNotEmpty) {
+      _closeSearch();
       return;
     }
     if (_selectedDeviceId != null) {
@@ -113,8 +145,8 @@ class _DesktopShellState extends State<DesktopShell> {
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-            _searchFocus.requestFocus(),
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            _openSearch,
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
             _openAddEditModal(),
         const SingleActivator(LogicalKeyboardKey.keyR, control: true):
@@ -133,9 +165,12 @@ class _DesktopShellState extends State<DesktopShell> {
               final devices = vm.devices;
               final selectedRoom = vm.selectedRoom;
               final rooms = <String>[];
+              final roomCounts = <String, int>{};
               for (final d in devices) {
-                if (d.room.trim().isNotEmpty && !rooms.contains(d.room)) {
-                  rooms.add(d.room);
+                final r = d.room.trim();
+                if (r.isNotEmpty) {
+                  if (!roomCounts.containsKey(r)) rooms.add(r);
+                  roomCounts[r] = (roomCounts[r] ?? 0) + 1;
                 }
               }
 
@@ -144,157 +179,139 @@ class _DesktopShellState extends State<DesktopShell> {
                   ? _selectedDeviceId
                   : null;
 
+              final inspectorWidget = effectiveSelectedId != null
+                  ? DesktopInspectorPanel(
+                      key: ValueKey('inspector-$effectiveSelectedId'),
+                      viewModel: vm,
+                      deviceId: effectiveSelectedId,
+                      onClose: () => setState(() => _selectedDeviceId = null),
+                      onEdit: () => _openAddEditModal(
+                        existingDeviceId: effectiveSelectedId,
+                      ),
+                      onDelete: () {
+                        final dev = vm.findDevice(effectiveSelectedId);
+                        if (dev != null) _confirmDeleteDevice(dev);
+                      },
+                    )
+                  : null;
+
               return LayoutBuilder(
-                builder: (context, shellConstraints) {
-                  final dockInspector = shellConstraints.maxWidth >= 1060;
-                  final workspaceColumn = Column(
+                builder: (context, constraints) {
+                  final compact = constraints.maxWidth < 940;
+
+                  return Stack(
                     children: [
-                      _DesktopWorkspaceHeader(
-                        title: _activeOnly
-                            ? 'Appareils actifs'
-                            : (selectedRoom ?? 'Tous les appareils'),
-                        viewModel: vm,
-                        searchController: _searchCtrl,
-                        searchFocus: _searchFocus,
-                        searchQuery: _searchQuery,
-                        compact: shellConstraints.maxWidth < 980,
-                        onSearchChanged: (q) =>
-                            setState(() => _searchQuery = q),
-                        onClearSearch: () {
-                          _searchCtrl.clear();
-                          setState(() => _searchQuery = '');
-                        },
-                        onRescan: vm.rescanAndHealAllLanIps,
-                        onAddDevice: () => _openAddEditModal(),
-                      ),
-                      const Divider(height: 1, color: VoltColors.borderSubtle),
-                      Expanded(
-                        child: devices.isEmpty
-                            ? _DesktopEmptyState(
-                                onAddDevice: () => _openAddEditModal(),
-                                onOpenSync: () => showSyncDialog(
-                                  context: context,
-                                  viewModel: vm,
-                                ),
-                              )
-                            : ValueListenableBuilder<
-                                Map<String, DeviceRuntimeState>>(
-                                valueListenable: vm.runtimeStates,
-                                builder: (context, states, _) {
-                                  final filtered = devices.where((d) {
-                                    if (!_activeOnly &&
-                                        selectedRoom != null &&
-                                        d.room != selectedRoom) {
-                                      return false;
-                                    }
-                                    if (_activeOnly &&
-                                        !(states[d.id]?.isAnyOn ?? false)) {
-                                      return false;
-                                    }
-                                    return _matchesQuery(d, _searchQuery);
-                                  }).toList();
-
-                                  if (filtered.isEmpty) {
-                                    return _DesktopFilteredEmpty(
-                                      activeOnly: _activeOnly,
-                                      hasSearch: _searchQuery.isNotEmpty,
-                                      onReset: () {
-                                        _searchCtrl.clear();
-                                        setState(() {
-                                          _searchQuery = '';
-                                          _activeOnly = false;
-                                        });
-                                        vm.selectRoom(null);
-                                      },
-                                    );
-                                  }
-
-                                  return _DesktopDeviceWorkspace(
-                                    devices: filtered,
-                                    viewModel: vm,
-                                    selectedDeviceId: effectiveSelectedId,
-                                    onSelectDevice: _selectDevice,
-                                    onEditDevice: (id) =>
-                                        _openAddEditModal(existingDeviceId: id),
-                                    onDeleteDevice: _confirmDeleteDevice,
-                                  );
-                                },
-                              ),
-                      ),
-                    ],
-                  );
-
-                  final inspectorWidget = effectiveSelectedId != null
-                      ? DesktopInspectorPanel(
-                          key: ValueKey('inspector-$effectiveSelectedId'),
-                          viewModel: vm,
-                          deviceId: effectiveSelectedId,
-                          onClose: () =>
-                              setState(() => _selectedDeviceId = null),
-                          onEdit: () => _openAddEditModal(
-                            existingDeviceId: effectiveSelectedId,
+                      Column(
+                        children: [
+                          _DesktopTopBar(
+                            viewModel: vm,
+                            searchOpen: _searchOpen,
+                            searchController: _searchCtrl,
+                            searchFocus: _searchFocus,
+                            searchQuery: _searchQuery,
+                            compact: compact,
+                            onOpenSearch: _openSearch,
+                            onCloseSearch: _closeSearch,
+                            onSearchChanged: (q) =>
+                                setState(() => _searchQuery = q),
+                            onToggleLocalOnly: () =>
+                                vm.setLocalOnlyMode(!vm.localOnlyMode),
+                            onOpenPrivacy: () => showPrivacyDialog(
+                              context: context,
+                              viewModel: vm,
+                            ),
+                            onRescan: vm.rescanAndHealAllLanIps,
+                            onOpenSync: () => showSyncDialog(
+                              context: context,
+                              viewModel: vm,
+                            ),
+                            onOpenUpdate: () {
+                              vm.checkForUpdatesManual();
+                              showUpdateDialog(
+                                context: context,
+                                viewModel: vm,
+                              );
+                            },
+                            onAddDevice: () => _openAddEditModal(),
                           ),
-                          onDelete: () {
-                            final dev = vm.findDevice(effectiveSelectedId);
-                            if (dev != null) _confirmDeleteDevice(dev);
-                          },
-                        )
-                      : null;
+                          if (rooms.length > 1)
+                            _DesktopRoomFilterBar(
+                              rooms: rooms,
+                              roomCounts: roomCounts,
+                              totalCount: devices.length,
+                              selectedRoom: selectedRoom,
+                              onSelectRoom: vm.selectRoom,
+                            ),
+                          Expanded(
+                            child: devices.isEmpty
+                                ? _DesktopEmptyState(
+                                    onAddDevice: () => _openAddEditModal(),
+                                    onOpenSync: () => showSyncDialog(
+                                      context: context,
+                                      viewModel: vm,
+                                    ),
+                                  )
+                                : ValueListenableBuilder<
+                                    Map<String, DeviceRuntimeState>>(
+                                    valueListenable: vm.runtimeStates,
+                                    builder: (context, states, _) {
+                                      final filtered = devices.where((d) {
+                                        if (rooms.length > 1 &&
+                                            selectedRoom != null &&
+                                            d.room != selectedRoom) {
+                                          return false;
+                                        }
+                                        return _matchesQuery(d, _searchQuery);
+                                      }).toList();
 
-                  return Row(
-                    children: [
-                      DesktopSidebar(
-                        viewModel: vm,
-                        rooms: rooms,
-                        selectedRoom: selectedRoom,
-                        activeOnly: _activeOnly,
-                        onSelectAll: () {
-                          setState(() => _activeOnly = false);
-                          vm.selectRoom(null);
-                        },
-                        onSelectActiveOnly: () {
-                          setState(() => _activeOnly = true);
-                          vm.selectRoom(null);
-                        },
-                        onSelectRoom: (room) {
-                          setState(() => _activeOnly = false);
-                          vm.selectRoom(room);
-                        },
-                        onOpenSync: () =>
-                            showSyncDialog(context: context, viewModel: vm),
-                        onOpenPrivacy: () =>
-                            showPrivacyDialog(context: context, viewModel: vm),
-                        onOpenUpdate: () {
-                          vm.checkForUpdatesManual();
-                          showUpdateDialog(context: context, viewModel: vm);
-                        },
-                      ),
-                      Expanded(
-                        child: Stack(
-                          children: [
-                            Positioned.fill(child: workspaceColumn),
-                            if (!dockInspector && inspectorWidget != null) ...[
-                              Positioned.fill(
-                                child: GestureDetector(
-                                  onTap: () =>
-                                      setState(() => _selectedDeviceId = null),
-                                  child: const ColoredBox(
-                                    color: Color(0x7A000000),
+                                      if (filtered.isEmpty) {
+                                        return _DesktopFilteredEmpty(
+                                          hasSearch: _searchQuery.isNotEmpty,
+                                          onReset: () {
+                                            _closeSearch();
+                                            vm.selectRoom(null);
+                                          },
+                                        );
+                                      }
+
+                                      return _DesktopDeviceWorkspace(
+                                        devices: filtered,
+                                        viewModel: vm,
+                                        selectedDeviceId: effectiveSelectedId,
+                                        onSelectDevice: _selectDevice,
+                                        onEditDevice: (id) => _openAddEditModal(
+                                          existingDeviceId: id,
+                                        ),
+                                        onDeleteDevice: _confirmDeleteDevice,
+                                      );
+                                    },
                                   ),
-                                ),
-                              ),
-                              Positioned(
-                                top: 0,
-                                bottom: 0,
-                                right: 0,
-                                child: inspectorWidget,
-                              ),
-                            ],
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      if (dockInspector && inspectorWidget != null)
-                        inspectorWidget,
+                      if (inspectorWidget != null) ...[
+                        Positioned.fill(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () =>
+                                setState(() => _selectedDeviceId = null),
+                            child: const ColoredBox(
+                              color: Color(0x88000000),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 0,
+                          bottom: 0,
+                          right: 0,
+                          child: Material(
+                            color: Colors.transparent,
+                            elevation: 18,
+                            shadowColor: const Color(0xAA000000),
+                            child: inspectorWidget,
+                          ),
+                        ),
+                      ],
                     ],
                   );
                 },
@@ -307,264 +324,323 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 }
 
-class _DesktopWorkspaceHeader extends StatelessWidget {
-  const _DesktopWorkspaceHeader({
-    required this.title,
+class _DesktopTopBar extends StatelessWidget {
+  const _DesktopTopBar({
     required this.viewModel,
+    required this.searchOpen,
     required this.searchController,
     required this.searchFocus,
     required this.searchQuery,
     required this.compact,
+    required this.onOpenSearch,
+    required this.onCloseSearch,
     required this.onSearchChanged,
-    required this.onClearSearch,
+    required this.onToggleLocalOnly,
+    required this.onOpenPrivacy,
     required this.onRescan,
+    required this.onOpenSync,
+    required this.onOpenUpdate,
     required this.onAddDevice,
   });
 
-  final String title;
   final MainViewModel viewModel;
+  final bool searchOpen;
   final TextEditingController searchController;
   final FocusNode searchFocus;
   final String searchQuery;
   final bool compact;
+  final VoidCallback onOpenSearch;
+  final VoidCallback onCloseSearch;
   final void Function(String) onSearchChanged;
-  final VoidCallback onClearSearch;
+  final VoidCallback onToggleLocalOnly;
+  final VoidCallback onOpenPrivacy;
   final VoidCallback onRescan;
+  final VoidCallback onOpenSync;
+  final VoidCallback onOpenUpdate;
   final VoidCallback onAddDevice;
+
+  static (Color, String) _networkSummary(
+    List<DeviceConfig> devices,
+    Map<String, DeviceRuntimeState> states,
+    bool localOnlyMode,
+  ) {
+    if (devices.isEmpty) {
+      return (VoltColors.textSecondary, 'Prêt');
+    }
+    var latSum = 0;
+    var latCount = 0;
+    var hasLan = false;
+    var hasCloud = false;
+    var allOffline = true;
+
+    for (final d in devices) {
+      final st = states[d.id];
+      if (st == null) {
+        allOffline = false;
+        continue;
+      }
+      switch (st.connectionState) {
+        case ConnectionState.connected:
+          hasLan = true;
+          allOffline = false;
+          if (st.latencyMs != null) {
+            latSum += st.latencyMs!;
+            latCount++;
+          }
+        case ConnectionState.cloud:
+          hasCloud = true;
+          allOffline = false;
+          if (st.latencyMs != null) {
+            latSum += st.latencyMs!;
+            latCount++;
+          }
+        case ConnectionState.connecting:
+          allOffline = false;
+        case ConnectionState.offline:
+          break;
+      }
+    }
+
+    final avgMs = latCount > 0 ? latSum ~/ latCount : null;
+    final msText = avgMs != null ? ' · ${avgMs}ms' : '';
+    if (hasLan) {
+      return (
+        VoltColors.accentEmerald,
+        localOnlyMode ? 'Local$msText' : 'LAN$msText',
+      );
+    }
+    if (hasCloud) {
+      return (VoltColors.accentCyan, 'Cloud$msText');
+    }
+    if (allOffline) {
+      return (VoltColors.textSecondary, 'Hors ligne');
+    }
+    return (VoltColors.accentAmber, 'Connexion…');
+  }
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 62,
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      color: VoltColors.background,
-      child: Row(
-        children: [
-          Expanded(
+      decoration: const BoxDecoration(
+        color: VoltColors.sidebar,
+        border: Border(
+          bottom: BorderSide(color: VoltColors.borderSubtle),
+        ),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1080),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 16 : 24,
+              vertical: 12,
+            ),
             child: Row(
               children: [
-                Flexible(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: VoltColors.textPrimary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
+                // Brand + live status pill
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [VoltColors.amber28, VoltColors.surfaceElevated],
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: VoltColors.amber35),
+                  ),
+                  child: const Icon(
+                    Icons.bolt_rounded,
+                    color: VoltColors.accentAmber,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  'VoltLite',
+                  style: TextStyle(
+                    color: VoltColors.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                SizedBox(width: compact ? 8 : 12),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: ValueListenableBuilder<
+                          Map<String, DeviceRuntimeState>>(
+                        valueListenable: viewModel.runtimeStates,
+                        builder: (_, states, __) {
+                          final (dotColor, netLabel) = _networkSummary(
+                            viewModel.devices,
+                            states,
+                            viewModel.localOnlyMode,
+                          );
+                          var totalWatts = 0.0;
+                          for (final d in viewModel.devices) {
+                            final w = states[d.id]?.power.watts ?? 0;
+                            if (w > 0.05) totalWatts += w;
+                          }
+                          return Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _LiveStatusPill(
+                                dotColor: dotColor,
+                                label: netLabel,
+                              ),
+                              if (totalWatts > 0.5 &&
+                                  !(compact && searchOpen)) ...[
+                                const SizedBox(width: 6),
+                                _WattsStatusPill(
+                                  watts: totalWatts,
+                                ),
+                              ],
+                            ],
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                ValueListenableBuilder<Map<String, DeviceRuntimeState>>(
-                  valueListenable: viewModel.runtimeStates,
-                  builder: (_, states, __) {
-                    var activeCount = 0;
-                    var totalWatts = 0.0;
-                    for (final d in viewModel.devices) {
-                      final st = states[d.id];
-                      if (st == null) continue;
-                      if (st.isAnyOn) activeCount++;
-                      if (st.power.watts > 0.05) totalWatts += st.power.watts;
-                    }
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (activeCount > 0)
-                          _HeaderStatPill(
-                            icon: Icons.power_settings_new_rounded,
-                            label:
-                                '$activeCount actif${activeCount > 1 ? 's' : ''}',
-                            color: VoltColors.accentAmber,
-                            bg: VoltColors.amber14,
-                            border: VoltColors.amber28,
+                SizedBox(width: compact ? 8 : 12),
+                // Right action controls
+                if (searchOpen)
+                  SizedBox(
+                    width: compact ? 136 : 206,
+                    height: 34,
+                    child: TextField(
+                      controller: searchController,
+                      focusNode: searchFocus,
+                      onChanged: onSearchChanged,
+                      style: const TextStyle(
+                        color: VoltColors.textPrimary,
+                        fontSize: 12.5,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Rechercher…',
+                        hintStyle: const TextStyle(
+                          color: VoltColors.textSecondary,
+                          fontSize: 12.5,
+                        ),
+                        fillColor: VoltColors.surface,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.search_rounded,
+                          size: 16,
+                          color: VoltColors.textSecondary,
+                        ),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        suffixIcon: IconButton(
+                          tooltip: 'Fermer la recherche (Échap)',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 28,
+                            minHeight: 28,
                           ),
-                        if (totalWatts > 0.5) ...[
-                          const SizedBox(width: 6),
-                          _HeaderStatPill(
-                            icon: Icons.bolt_rounded,
-                            label: '${totalWatts.toStringAsFixed(1)} W',
-                            color: VoltColors.accentCyan,
-                            bg: VoltColors.cyan12,
-                            border: VoltColors.cyan28,
+                          onPressed: onCloseSearch,
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 15,
+                            color: VoltColors.textSecondary,
                           ),
-                        ],
-                      ],
+                        ),
+                        suffixIconConstraints: const BoxConstraints(
+                          minWidth: 28,
+                          minHeight: 28,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  _HeaderIconButton(
+                    icon: Icons.search_rounded,
+                    tooltip: 'Rechercher (Ctrl+K)',
+                    onTap: onOpenSearch,
+                  ),
+                const SizedBox(width: 8),
+                _LocalModePill(
+                  localOnly: viewModel.localOnlyMode,
+                  onToggle: onToggleLocalOnly,
+                  onSecondaryTap: onOpenPrivacy,
+                ),
+                const SizedBox(width: 8),
+                ValueListenableBuilder<bool>(
+                  valueListenable: viewModel.isScanning,
+                  builder: (_, scanning, __) => _HeaderIconButton(
+                    icon: Icons.radar_rounded,
+                    tooltip: scanning
+                        ? 'Scan LAN en cours…'
+                        : 'Rescan réseau LAN (Ctrl+R / F5)',
+                    loading: scanning,
+                    onTap: scanning ? null : onRescan,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _HeaderIconButton(
+                  icon: Icons.smartphone_rounded,
+                  tooltip: 'Synchro Téléphone',
+                  onTap: onOpenSync,
+                ),
+                const SizedBox(width: 6),
+                ValueListenableBuilder<UpdateState>(
+                  valueListenable: viewModel.updateState,
+                  builder: (_, upState, __) {
+                    final hasUpdate = upState is UpdateAvailable ||
+                        upState is UpdateDownloading ||
+                        upState is UpdateVerifying ||
+                        upState is UpdateReadyToInstall;
+                    return _HeaderIconButton(
+                      icon: Icons.system_update_alt_rounded,
+                      tooltip: hasUpdate
+                          ? 'Mise à jour disponible'
+                          : 'Mises à jour',
+                      badgeDot: hasUpdate,
+                      onTap: onOpenUpdate,
                     );
                   },
+                ),
+                const SizedBox(width: 10),
+                Tooltip(
+                  message: 'Ajouter un appareil (Ctrl+N)',
+                  child: FilledButton.icon(
+                    onPressed: onAddDevice,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: VoltColors.accentAmber,
+                      foregroundColor: VoltColors.background,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      minimumSize: const Size(0, 36),
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 17),
+                    label: const Text(
+                      'Ajouter',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          SizedBox(
-            width: compact ? 156 : 218,
-            height: 35,
-            child: TextField(
-              controller: searchController,
-              focusNode: searchFocus,
-              onChanged: onSearchChanged,
-              style: const TextStyle(
-                color: VoltColors.textPrimary,
-                fontSize: 12.5,
-              ),
-              decoration: InputDecoration(
-                hintText: 'Rechercher…',
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                prefixIcon: const Icon(
-                  Icons.search_rounded,
-                  size: 16,
-                  color: VoltColors.textMuted,
-                ),
-                prefixIconConstraints: const BoxConstraints(
-                  minWidth: 34,
-                  minHeight: 34,
-                ),
-                suffixIcon: searchQuery.isNotEmpty
-                    ? IconButton(
-                        tooltip: 'Effacer',
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 28,
-                          minHeight: 28,
-                        ),
-                        onPressed: onClearSearch,
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          size: 14,
-                          color: VoltColors.textMuted,
-                        ),
-                      )
-                    : (compact
-                        ? null
-                        : Padding(
-                            padding: const EdgeInsets.only(right: 7),
-                            child: Center(
-                              widthFactor: 1,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: VoltColors.surface,
-                                  borderRadius: BorderRadius.circular(5),
-                                  border: Border.all(color: VoltColors.border),
-                                ),
-                                child: const Text(
-                                  'Ctrl+K',
-                                  style: TextStyle(
-                                    color: VoltColors.textMuted,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          )),
-                suffixIconConstraints: const BoxConstraints(
-                  minWidth: 30,
-                  minHeight: 28,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          ValueListenableBuilder<bool>(
-            valueListenable: viewModel.isScanning,
-            builder: (_, scanning, __) => Tooltip(
-              message: 'Rescan réseau LAN (Ctrl+R)',
-              child: OutlinedButton.icon(
-                onPressed: onRescan,
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: VoltColors.surface,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 8,
-                  ),
-                  minimumSize: const Size(0, 35),
-                ),
-                icon: scanning
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: VoltColors.accentAmber,
-                        ),
-                      )
-                    : const Icon(Icons.radar_rounded, size: 16),
-                label: const Text('LAN', style: TextStyle(fontSize: 12.5)),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Tooltip(
-            message: 'Ajouter un appareil (Ctrl+N)',
-            child: FilledButton.icon(
-              onPressed: onAddDevice,
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 13,
-                  vertical: 8,
-                ),
-                minimumSize: const Size(0, 35),
-              ),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Ajouter', style: TextStyle(fontSize: 12.5)),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
-
-class _HeaderStatPill extends StatelessWidget {
-  const _HeaderStatPill({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.bg,
-    required this.border,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-  final Color bg;
-  final Color border;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12.5, color: color),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-

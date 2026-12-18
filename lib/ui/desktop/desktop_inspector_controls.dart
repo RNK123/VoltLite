@@ -58,7 +58,7 @@ class _InspectorShutterBodyState extends State<_InspectorShutterBody> {
                 Text(
                   shutterDirectionLabel(widget.state.shutterMoving),
                   style: const TextStyle(
-                    color: VoltColors.textMuted,
+                    color: VoltColors.textSecondary,
                     fontSize: 12,
                   ),
                 ),
@@ -191,42 +191,50 @@ class _ShutterSegmentBtnState extends State<_ShutterSegmentBtn> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          decoration: BoxDecoration(
-            color: widget.active
-                ? VoltColors.cyan18
-                : (_hovered ? VoltColors.surfaceElevated : Colors.transparent),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: widget.active ? VoltColors.cyan40 : Colors.transparent,
-            ),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        decoration: BoxDecoration(
+          color: widget.active
+              ? VoltColors.cyan18
+              : (_hovered ? VoltColors.surfaceElevated : Colors.transparent),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: widget.active ? VoltColors.cyan40 : Colors.transparent,
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                widget.icon,
-                size: 16,
-                color: widget.active
-                    ? VoltColors.accentCyan
-                    : VoltColors.textPrimary,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onTap,
+            hoverColor: Colors.transparent,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    widget.icon,
+                    size: 16,
+                    color: widget.active
+                        ? VoltColors.accentCyan
+                        : VoltColors.textPrimary,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      color: widget.active
+                          ? VoltColors.accentCyan
+                          : VoltColors.textPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 4),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  color: widget.active
-                      ? VoltColors.accentCyan
-                      : VoltColors.textPrimary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -271,8 +279,8 @@ class _CompactMetricCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: VoltColors.textMuted,
-                    fontSize: 11,
+                    color: VoltColors.textSecondary,
+                    fontSize: 11.5,
                   ),
                 ),
               ),
@@ -324,30 +332,39 @@ class _PresetPillButtonState extends State<_PresetPillButton> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          margin: const EdgeInsets.symmetric(horizontal: 2),
-          decoration: BoxDecoration(
-            color: widget.active
-                ? widget.accentBg
-                : (_hovered ? VoltColors.surfaceElevated : Colors.transparent),
-            borderRadius: BorderRadius.circular(7),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              color: widget.active
-                  ? widget.accentColor
-                  : (_hovered
-                      ? VoltColors.textPrimary
-                      : VoltColors.textSecondary),
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              fontFeatures: const [FontFeature.tabularFigures()],
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        margin: const EdgeInsets.symmetric(horizontal: 2),
+        decoration: BoxDecoration(
+          color: widget.active
+              ? widget.accentBg
+              : (_hovered ? VoltColors.surfaceElevated : Colors.transparent),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(7),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onTap,
+            hoverColor: Colors.transparent,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Center(
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    color: widget.active
+                        ? widget.accentColor
+                        : (_hovered
+                            ? VoltColors.textPrimary
+                            : VoltColors.textSecondary),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -455,8 +472,8 @@ class _TechRow extends StatelessWidget {
         Text(
           label,
           style: const TextStyle(
-            color: VoltColors.textMuted,
-            fontSize: 11.5,
+            color: VoltColors.textSecondary,
+            fontSize: 12,
           ),
         ),
         const SizedBox(width: 10),
@@ -467,8 +484,8 @@ class _TechRow extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              color: VoltColors.textSecondary,
-              fontSize: 11.5,
+              color: VoltColors.textPrimary,
+              fontSize: 12,
               fontFamily: 'DejaVu Sans Mono',
               fontFeatures: [FontFeature.tabularFigures()],
             ),
@@ -485,10 +502,10 @@ class _TechRow extends StatelessWidget {
                 padding: const EdgeInsets.all(3),
                 child: Icon(
                   copied ? Icons.check_rounded : Icons.copy_rounded,
-                  size: 13,
+                  size: 13.5,
                   color: copied
                       ? VoltColors.accentEmerald
-                      : VoltColors.textMuted,
+                      : VoltColors.textSecondary,
                 ),
               ),
             ),
@@ -530,29 +547,177 @@ class _InspectorIconBtnState extends State<_InspectorIconBtn> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: _hovered
-                  ? (widget.color != null
-                      ? VoltColors.coral14
-                      : VoltColors.surfaceElevated)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: _hovered ? VoltColors.border : Colors.transparent,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: _hovered
+                ? (widget.color != null
+                    ? VoltColors.coral14
+                    : VoltColors.surfaceElevated)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: _hovered ? VoltColors.border : Colors.transparent,
+            ),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onTap,
+              hoverColor: Colors.transparent,
+              child: Icon(
+                widget.icon,
+                size: widget.size,
+                color: _hovered
+                    ? (widget.color ?? VoltColors.textPrimary)
+                    : baseColor,
               ),
             ),
-            child: Icon(
-              widget.icon,
-              size: widget.size,
-              color: _hovered
-                  ? (widget.color ?? VoltColors.textPrimary)
-                  : baseColor,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InspectorChannelRow extends StatefulWidget {
+  const _InspectorChannelRow({
+    required this.channel,
+    required this.isOn,
+    required this.onToggle,
+    required this.onRename,
+  });
+
+  final ChannelConfig channel;
+  final bool isOn;
+  final VoidCallback onToggle;
+  final VoidCallback onRename;
+
+  @override
+  State<_InspectorChannelRow> createState() => _InspectorChannelRowState();
+}
+
+class _InspectorChannelRowState extends State<_InspectorChannelRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = widget.isOn;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 130),
+        decoration: BoxDecoration(
+          color: on
+              ? VoltColors.surfaceElevated
+              : (_hovered ? VoltColors.surfaceCardHover : VoltColors.surface),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: on
+                ? VoltColors.amber50
+                : (_hovered ? VoltColors.borderStrong : VoltColors.border),
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onToggle,
+            hoverColor: Colors.transparent,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: on
+                          ? VoltColors.accentAmber
+                          : VoltColors.textSecondary,
+                      shape: BoxShape.circle,
+                      boxShadow: on
+                          ? const [
+                              BoxShadow(
+                                color: VoltColors.amber50,
+                                blurRadius: 6,
+                              ),
+                            ]
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.channel.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: on
+                                ? VoltColors.textPrimary
+                                : VoltColors.textSecondary,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          'DP ${widget.channel.dpId} · ${on ? 'Allumé' : 'Éteint'}',
+                          style: const TextStyle(
+                            color: VoltColors.textSecondary,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IgnorePointer(
+                    ignoring: !_hovered,
+                    child: AnimatedOpacity(
+                      opacity: _hovered ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 110),
+                      child: _InspectorIconBtn(
+                        icon: Icons.edit_rounded,
+                        tooltip: 'Renommer ${widget.channel.name}',
+                        size: 15,
+                        onTap: widget.onRename,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    width: 36,
+                    height: 20,
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: on ? VoltColors.accentAmber : VoltColors.border,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    alignment:
+                        on ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: on
+                            ? VoltColors.background
+                            : VoltColors.textPrimary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

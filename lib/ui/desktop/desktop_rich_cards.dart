@@ -36,17 +36,17 @@ class _DesktopMultiChannelCard extends StatelessWidget {
       onContextMenu: onContextMenu,
       builder: (_) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             children: [
               Container(
-                width: 36,
-                height: 36,
+                width: 38,
+                height: 38,
                 decoration: BoxDecoration(
                   color:
                       isAnyOn ? VoltColors.amber16 : VoltColors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(11),
                   border: Border.all(
                     color:
                         isAnyOn ? VoltColors.amber35 : VoltColors.borderSubtle,
@@ -54,7 +54,7 @@ class _DesktopMultiChannelCard extends StatelessWidget {
                 ),
                 child: Icon(
                   deviceTypeIcon(config.type),
-                  size: 19,
+                  size: 20,
                   color: isAnyOn
                       ? VoltColors.accentAmber
                       : VoltColors.textSecondary,
@@ -71,17 +71,18 @@ class _DesktopMultiChannelCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: VoltColors.textPrimary,
-                        fontSize: 14.5,
+                        fontSize: 15,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+                    const SizedBox(height: 1),
                     Text(
                       '${config.room} · $activeCount/${config.channels.length} $unit actives',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: VoltColors.textMuted,
-                        fontSize: 12,
+                        color: VoltColors.textSecondary,
+                        fontSize: 12.5,
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
                     ),
@@ -89,13 +90,17 @@ class _DesktopMultiChannelCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              ConnectionBadge(
-                state: state.connectionState,
-                latencyMs: state.latencyMs,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: ConnectionBadge(
+                  state: state.connectionState,
+                  latencyMs: state.latencyMs,
+                ),
               ),
-              const SizedBox(width: 8),
-              _MasterTogglePill(
-                isAnyOn: isAnyOn,
+              const SizedBox(width: 10),
+              _CirclePowerButton(
+                isOn: isAnyOn,
+                tooltip: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
                 onTap: () {
                   HapticFeedback.mediumImpact();
                   onToggleAll(!isAnyOn);
@@ -103,37 +108,12 @@ class _DesktopMultiChannelCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final count = config.channels.length;
-              final cols = count <= 2
-                  ? 2
-                  : (constraints.maxWidth >= 460
-                      ? (count == 4 ? 2 : 3)
-                      : 2);
-              const gap = 8.0;
-              final tileWidth = (constraints.maxWidth - gap * (cols - 1)) / cols;
-              return Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: [
-                  for (final ch in config.channels)
-                    SizedBox(
-                      width: tileWidth,
-                      child: _DesktopOutletTile(
-                        channel: ch,
-                        isOn: state.channelStates[ch.dpId] ?? false,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          onToggleChannel(ch.dpId);
-                        },
-                        onRename: () => onRenameChannel(ch),
-                      ),
-                    ),
-                ],
-              );
-            },
+          const SizedBox(height: 14),
+          _OutletGrid(
+            channels: config.channels,
+            channelStates: state.channelStates,
+            onToggleChannel: onToggleChannel,
+            onRenameChannel: onRenameChannel,
           ),
         ],
       ),
@@ -141,72 +121,59 @@ class _DesktopMultiChannelCard extends StatelessWidget {
   }
 }
 
-class _MasterTogglePill extends StatefulWidget {
-  const _MasterTogglePill({
-    required this.isAnyOn,
-    required this.onTap,
+class _OutletGrid extends StatelessWidget {
+  const _OutletGrid({
+    required this.channels,
+    required this.channelStates,
+    required this.onToggleChannel,
+    required this.onRenameChannel,
   });
 
-  final bool isAnyOn;
-  final VoidCallback onTap;
-
-  @override
-  State<_MasterTogglePill> createState() => _MasterTogglePillState();
-}
-
-class _MasterTogglePillState extends State<_MasterTogglePill> {
-  bool _hovered = false;
+  final List<ChannelConfig> channels;
+  final Map<int, bool> channelStates;
+  final void Function(int dpId) onToggleChannel;
+  final void Function(ChannelConfig ch) onRenameChannel;
 
   @override
   Widget build(BuildContext context) {
-    final on = widget.isAnyOn;
-    return Tooltip(
-      message: on ? 'Tout éteindre' : 'Tout allumer',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: on
-                  ? VoltColors.amber16
-                  : (_hovered
-                      ? VoltColors.surfaceCardHover
-                      : VoltColors.surfaceMuted),
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(
-                color: on
-                    ? VoltColors.amber50
-                    : (_hovered ? VoltColors.borderStrong : VoltColors.border),
+    if (channels.isEmpty) return const SizedBox.shrink();
+    final cols = channels.length == 3 || channels.length >= 5 ? 3 : 2;
+    const gap = 9.0;
+    final rows = <Widget>[];
+    for (var i = 0; i < channels.length; i += cols) {
+      final slice = channels.sublist(
+        i,
+        (i + cols) > channels.length ? channels.length : (i + cols),
+      );
+      rows.add(
+        Row(
+          children: [
+            for (var c = 0; c < cols; c++) ...[
+              if (c > 0) const SizedBox(width: gap),
+              Expanded(
+                child: c < slice.length
+                    ? _DesktopOutletTile(
+                        channel: slice[c],
+                        isOn: channelStates[slice[c].dpId] ?? false,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          onToggleChannel(slice[c].dpId);
+                        },
+                        onRename: () => onRenameChannel(slice[c]),
+                      )
+                    : const SizedBox.shrink(),
               ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.power_settings_new_rounded,
-                  size: 14,
-                  color: on ? VoltColors.accentAmber : VoltColors.textSecondary,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  on ? 'Tout off' : 'Tout on',
-                  style: TextStyle(
-                    color: on ? VoltColors.accentAmber : VoltColors.textPrimary,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
+            ],
+          ],
         ),
-      ),
+      );
+      if (i + cols < channels.length) {
+        rows.add(const SizedBox(height: gap));
+      }
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: rows,
     );
   }
 }
@@ -237,6 +204,7 @@ class _DesktopOutletTileState extends State<_DesktopOutletTile> {
     if (overlay == null) return;
     final choice = await showMenu<String>(
       context: context,
+      color: VoltColors.surfaceElevated,
       position: RelativeRect.fromRect(
         globalPos & const Size(1, 1),
         Offset.zero & overlay.size,
@@ -276,85 +244,120 @@ class _DesktopOutletTileState extends State<_DesktopOutletTile> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
         onSecondaryTapDown: (d) => _showOutletMenu(context, d.globalPosition),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 130),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
           decoration: BoxDecoration(
             color: on
                 ? (_hovered ? VoltColors.amber18 : VoltColors.amber12)
                 : (_hovered
                     ? VoltColors.surfaceCardHover
                     : VoltColors.surfaceMuted),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(11),
             border: Border.all(
               color: on
                   ? VoltColors.amber50
                   : (_hovered ? VoltColors.borderStrong : VoltColors.border),
             ),
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: on ? VoltColors.accentAmber : VoltColors.textMuted,
-                  shape: BoxShape.circle,
-                  boxShadow: on
-                      ? const [
-                          BoxShadow(
-                            color: VoltColors.amber50,
-                            blurRadius: 6,
-                          ),
-                        ]
-                      : null,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  widget.channel.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: on
-                        ? VoltColors.textPrimary
-                        : VoltColors.textSecondary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              if (_hovered)
-                Tooltip(
-                  message: 'Renommer',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onRename,
-                    child: const Padding(
-                      padding: EdgeInsets.all(2),
-                      child: Icon(
-                        Icons.edit_rounded,
-                        size: 13,
-                        color: VoltColors.textSecondary,
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onTap,
+              hoverColor: Colors.transparent,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 7.5,
+                      height: 7.5,
+                      decoration: BoxDecoration(
+                        color: on
+                            ? VoltColors.accentAmber
+                            : VoltColors.textSecondary,
+                        shape: BoxShape.circle,
+                        boxShadow: on
+                            ? const [
+                                BoxShadow(
+                                  color: VoltColors.amber50,
+                                  blurRadius: 6,
+                                ),
+                              ]
+                            : null,
                       ),
                     ),
-                  ),
-                )
-              else
-                Text(
-                  on ? 'ON' : 'OFF',
-                  style: TextStyle(
-                    color: on ? VoltColors.accentAmber : VoltColors.textMuted,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.4,
-                  ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.channel.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: on
+                              ? VoltColors.textPrimary
+                              : VoltColors.textSecondary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    SizedBox(
+                      width: 26,
+                      height: 20,
+                      child: Stack(
+                        alignment: Alignment.centerRight,
+                        children: [
+                          IgnorePointer(
+                            child: AnimatedOpacity(
+                              opacity: _hovered ? 0.0 : 1.0,
+                              duration: const Duration(milliseconds: 110),
+                              child: Text(
+                                on ? 'ON' : 'OFF',
+                                style: TextStyle(
+                                  color: on
+                                      ? VoltColors.accentAmber
+                                      : VoltColors.textSecondary,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.4,
+                                ),
+                              ),
+                            ),
+                          ),
+                          IgnorePointer(
+                            ignoring: !_hovered,
+                            child: AnimatedOpacity(
+                              opacity: _hovered ? 1.0 : 0.0,
+                              duration: const Duration(milliseconds: 110),
+                              child: Tooltip(
+                                message: 'Renommer',
+                                child: InkWell(
+                                  onTap: widget.onRename,
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(3),
+                                    child: Icon(
+                                      Icons.edit_rounded,
+                                      size: 13.5,
+                                      color: VoltColors.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-            ],
+              ),
+            ),
           ),
         ),
       ),
@@ -404,21 +407,21 @@ class _DesktopShutterCardState extends State<_DesktopShutterCard> {
       onContextMenu: widget.onContextMenu,
       builder: (_) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             children: [
               Container(
-                width: 36,
-                height: 36,
+                width: 38,
+                height: 38,
                 decoration: BoxDecoration(
                   color: VoltColors.cyan14,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(11),
                   border: Border.all(color: VoltColors.cyan28),
                 ),
                 child: const Icon(
                   Icons.blinds_rounded,
-                  size: 19,
+                  size: 20,
                   color: VoltColors.accentCyan,
                 ),
               ),
@@ -433,26 +436,30 @@ class _DesktopShutterCardState extends State<_DesktopShutterCard> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: VoltColors.textPrimary,
-                        fontSize: 14.5,
+                        fontSize: 15,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+                    const SizedBox(height: 1),
                     Text(
                       '${widget.config.room} · ${shutterDirectionLabel(widget.state.shutterMoving)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: VoltColors.textMuted,
-                        fontSize: 12,
+                        color: VoltColors.textSecondary,
+                        fontSize: 12.5,
                       ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              ConnectionBadge(
-                state: widget.state.connectionState,
-                latencyMs: widget.state.latencyMs,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: ConnectionBadge(
+                  state: widget.state.connectionState,
+                  latencyMs: widget.state.latencyMs,
+                ),
               ),
               if (widget.config.shutterSupportsPosition) ...[
                 const SizedBox(width: 10),
@@ -460,7 +467,7 @@ class _DesktopShutterCardState extends State<_DesktopShutterCard> {
                   '$pct %',
                   style: const TextStyle(
                     color: VoltColors.accentCyan,
-                    fontSize: 14,
+                    fontSize: 14.5,
                     fontWeight: FontWeight.w700,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
@@ -468,67 +475,73 @@ class _DesktopShutterCardState extends State<_DesktopShutterCard> {
               ],
             ],
           ),
-          if (widget.config.shutterSupportsPosition) ...[
-            const SizedBox(height: 6),
-            SliderTheme(
-              data: Theme.of(context).sliderTheme.copyWith(
-                    trackHeight: 4,
-                    overlayShape:
-                        const RoundSliderOverlayShape(overlayRadius: 12),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.config.shutterSupportsPosition) ...[
+                const SizedBox(height: 8),
+                SliderTheme(
+                  data: Theme.of(context).sliderTheme.copyWith(
+                        trackHeight: 4.5,
+                        overlayShape:
+                            const RoundSliderOverlayShape(overlayRadius: 12),
+                      ),
+                  child: Slider(
+                    value: pct.toDouble(),
+                    min: 0,
+                    max: 100,
+                    divisions: 20,
+                    onChanged: (v) => setState(() => _dragPos = v),
+                    onChangeEnd: (v) {
+                      setState(() => _dragPos = null);
+                      widget.onSetPosition(v.round());
+                    },
                   ),
-              child: Slider(
-                value: pct.toDouble(),
-                min: 0,
-                max: 100,
-                divisions: 20,
-                onChanged: (v) => setState(() => _dragPos = v),
-                onChangeEnd: (v) {
-                  setState(() => _dragPos = null);
-                  widget.onSetPosition(v.round());
-                },
+                ),
+                const SizedBox(height: 4),
+              ] else
+                const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: VoltColors.surfaceMuted,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: VoltColors.border),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _CardShutterBtn(
+                        icon: Icons.keyboard_arrow_up_rounded,
+                        label: 'Ouvrir',
+                        active: widget.state.shutterMoving ==
+                            ShutterDirection.opening,
+                        onTap: () => widget.onAction('open'),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: _CardShutterBtn(
+                        icon: Icons.stop_rounded,
+                        label: 'Stop',
+                        active: false,
+                        onTap: () => widget.onAction('stop'),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: _CardShutterBtn(
+                        icon: Icons.keyboard_arrow_down_rounded,
+                        label: 'Fermer',
+                        active: widget.state.shutterMoving ==
+                            ShutterDirection.closing,
+                        onTap: () => widget.onAction('close'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ] else
-            const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: VoltColors.surfaceMuted,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: VoltColors.border),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: _CardShutterBtn(
-                    icon: Icons.keyboard_arrow_up_rounded,
-                    label: 'Ouvrir',
-                    active:
-                        widget.state.shutterMoving == ShutterDirection.opening,
-                    onTap: () => widget.onAction('open'),
-                  ),
-                ),
-                const SizedBox(width: 3),
-                Expanded(
-                  child: _CardShutterBtn(
-                    icon: Icons.stop_rounded,
-                    label: 'Stop',
-                    active: false,
-                    onTap: () => widget.onAction('stop'),
-                  ),
-                ),
-                const SizedBox(width: 3),
-                Expanded(
-                  child: _CardShutterBtn(
-                    icon: Icons.keyboard_arrow_down_rounded,
-                    label: 'Fermer',
-                    active:
-                        widget.state.shutterMoving == ShutterDirection.closing,
-                    onTap: () => widget.onAction('close'),
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
         ],
       ),
@@ -562,43 +575,54 @@ class _CardShutterBtnState extends State<_CardShutterBtn> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          decoration: BoxDecoration(
-            color: widget.active
-                ? VoltColors.cyan18
-                : (_hovered ? VoltColors.surfaceElevated : Colors.transparent),
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(
-              color: widget.active ? VoltColors.cyan40 : Colors.transparent,
-            ),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        decoration: BoxDecoration(
+          color: widget.active
+              ? VoltColors.cyan18
+              : (_hovered ? VoltColors.surfaceElevated : Colors.transparent),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: widget.active ? VoltColors.cyan40 : Colors.transparent,
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                widget.icon,
-                size: 16,
-                color: widget.active
-                    ? VoltColors.accentCyan
-                    : VoltColors.textPrimary,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onTap,
+            hoverColor: Colors.transparent,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    widget.icon,
+                    size: 16,
+                    color: widget.active
+                        ? VoltColors.accentCyan
+                        : VoltColors.textPrimary,
+                  ),
+                  const SizedBox(width: 3),
+                  Flexible(
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: widget.active
+                            ? VoltColors.accentCyan
+                            : VoltColors.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 4),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  color: widget.active
-                      ? VoltColors.accentCyan
-                      : VoltColors.textPrimary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

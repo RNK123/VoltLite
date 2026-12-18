@@ -44,6 +44,7 @@ class DesktopDeviceCardSlot extends StatelessWidget {
     if (overlay == null) return;
     final choice = await showMenu<String>(
       context: context,
+      color: VoltColors.surfaceElevated,
       position: RelativeRect.fromRect(
         globalPos & const Size(1, 1),
         Offset.zero & overlay.size,
@@ -155,13 +156,21 @@ class _ContextMenuItemRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? VoltColors.textPrimary;
+    final textColor = color ?? VoltColors.textPrimary;
+    final iconColor = color ?? VoltColors.textSecondary;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 16, color: color ?? VoltColors.textSecondary),
+        Icon(icon, size: 16, color: iconColor),
         const SizedBox(width: 9),
-        Text(label, style: TextStyle(color: c, fontSize: 13)),
+        Text(
+          label,
+          style: TextStyle(
+            color: textColor,
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
       ],
     );
   }
@@ -211,31 +220,44 @@ class _DesktopCardFrameState extends State<_DesktopCardFrame> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        onTap: widget.onTap,
         onSecondaryTapDown: (details) =>
             widget.onContextMenu(details.globalPosition),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
             color: bgColor,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: borderColor,
-              width: widget.selected ? 1.4 : 1.0,
+              width: widget.selected ? 1.5 : 1.0,
             ),
             boxShadow: widget.isActive || widget.selected
                 ? [
                     BoxShadow(
                       color: widget.accentGlow,
-                      blurRadius: widget.selected ? 18 : 12,
+                      blurRadius: widget.selected ? 20 : 12,
                       offset: const Offset(0, 4),
                     ),
                   ]
                 : null,
           ),
-          child: widget.builder(_hovered),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onTap,
+              hoverColor: Colors.transparent,
+              splashColor: VoltColors.surfaceCardHover.withValues(alpha: 0.45),
+              highlightColor:
+                  VoltColors.surfaceCardHover.withValues(alpha: 0.25),
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: widget.builder(_hovered),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -274,109 +296,126 @@ class _DesktopCompactCard extends StatelessWidget {
       onContextMenu: onContextMenu,
       builder: (hovered) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: isOn ? VoltColors.amber16 : VoltColors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: isOn ? VoltColors.amber35 : VoltColors.borderSubtle,
-                  ),
-                ),
-                child: Icon(
-                  deviceTypeIcon(config.type),
-                  size: 19,
-                  color:
-                      isOn ? VoltColors.accentAmber : VoltColors.textSecondary,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: ConnectionBadge(
-                      state: state.connectionState,
-                      latencyMs: state.latencyMs,
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color:
+                          isOn ? VoltColors.amber16 : VoltColors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(
+                        color: isOn
+                            ? VoltColors.amber35
+                            : VoltColors.borderSubtle,
+                      ),
+                    ),
+                    child: Icon(
+                      deviceTypeIcon(config.type),
+                      size: 20,
+                      color: isOn
+                          ? VoltColors.accentAmber
+                          : VoltColors.textSecondary,
                     ),
                   ),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: ConnectionBadge(
+                          state: state.connectionState,
+                          latencyMs: state.latencyMs,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  _CirclePowerButton(
+                    isOn: isOn,
+                    tooltip: isOn ? 'Éteindre' : 'Allumer',
+                    onTap: () {
+                      HapticFeedback.mediumImpact();
+                      onQuickToggle();
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                config.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: VoltColors.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.1,
                 ),
               ),
-              const SizedBox(width: 8),
-              _QuickPowerButton(
-                isOn: isOn,
-                onTap: () {
-                  HapticFeedback.mediumImpact();
-                  onQuickToggle();
-                },
+              const SizedBox(height: 3),
+              Text(
+                config.room,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: VoltColors.textSecondary,
+                  fontSize: 12.5,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Text(
-            config.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: VoltColors.textPrimary,
-              fontSize: 14.5,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.1,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            config.room,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: VoltColors.textMuted,
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: isOn ? VoltColors.accentAmber : VoltColors.textMuted,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  statusText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Row(
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
                     color: isOn
                         ? VoltColors.accentAmber
                         : VoltColors.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                    shape: BoxShape.circle,
                   ),
                 ),
-              ),
-              AnimatedOpacity(
-                opacity: hovered || selected ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 120),
-                child: const Icon(
-                  Icons.chevron_right_rounded,
-                  size: 16,
-                  color: VoltColors.textMuted,
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    statusText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isOn
+                          ? VoltColors.accentAmber
+                          : VoltColors.textSecondary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
-              ),
-            ],
+                IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: hovered || selected ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 120),
+                    child: const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 17,
+                      color: VoltColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -384,69 +423,71 @@ class _DesktopCompactCard extends StatelessWidget {
   }
 }
 
-class _QuickPowerButton extends StatefulWidget {
-  const _QuickPowerButton({
+class _CirclePowerButton extends StatefulWidget {
+  const _CirclePowerButton({
     required this.isOn,
+    required this.tooltip,
     required this.onTap,
   });
 
   final bool isOn;
+  final String tooltip;
   final VoidCallback onTap;
 
   @override
-  State<_QuickPowerButton> createState() => _QuickPowerButtonState();
+  State<_CirclePowerButton> createState() => _CirclePowerButtonState();
 }
 
-class _QuickPowerButtonState extends State<_QuickPowerButton> {
+class _CirclePowerButtonState extends State<_CirclePowerButton> {
   bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final on = widget.isOn;
     return Tooltip(
-      message: on ? 'Éteindre' : 'Allumer',
+      message: widget.tooltip,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: on
+                ? VoltColors.accentAmber
+                : (_hovered
+                    ? VoltColors.surfaceCardHover
+                    : VoltColors.surfaceElevated),
+            shape: BoxShape.circle,
+            border: Border.all(
               color: on
-                  ? VoltColors.accentAmber
-                  : (_hovered
-                      ? VoltColors.surfaceCardHover
-                      : VoltColors.surfaceMuted),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: on
-                    ? VoltColors.amber65
-                    : (_hovered
-                        ? VoltColors.borderStrong
-                        : VoltColors.border),
-              ),
-              boxShadow: on
-                  ? const [
-                      BoxShadow(
-                        color: VoltColors.amber28,
-                        blurRadius: 10,
-                      ),
-                    ]
-                  : null,
+                  ? VoltColors.amber65
+                  : (_hovered ? VoltColors.textSecondary : VoltColors.borderStrong),
+              width: 1.2,
             ),
-            child: Icon(
-              Icons.power_settings_new_rounded,
-              size: 17,
-              color: on
-                  ? VoltColors.background
-                  : (_hovered
-                      ? VoltColors.textPrimary
-                      : VoltColors.textSecondary),
+            boxShadow: on
+                ? const [
+                    BoxShadow(
+                      color: VoltColors.amber35,
+                      blurRadius: 12,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onTap,
+              customBorder: const CircleBorder(),
+              child: Icon(
+                Icons.power_settings_new_rounded,
+                size: 19,
+                color: on ? VoltColors.background : VoltColors.textPrimary,
+              ),
             ),
           ),
         ),
@@ -454,4 +495,3 @@ class _QuickPowerButtonState extends State<_QuickPowerButton> {
     );
   }
 }
-

@@ -39,168 +39,65 @@ class _DesktopDeviceWorkspace extends StatelessWidget {
     );
   }
 
-  Widget _buildAlignedRows(
-    BuildContext context,
-    List<DeviceConfig> group,
-    int columns,
-  ) {
-    const gap = 12.0;
+  Widget _buildUniformGrid(BuildContext context, int columns) {
+    const gap = 16.0;
     final rows = <Widget>[];
-    for (var i = 0; i < group.length; i += columns) {
-      final slice = group.sublist(
+    for (var i = 0; i < devices.length; i += columns) {
+      final slice = devices.sublist(
         i,
-        (i + columns) > group.length ? group.length : (i + columns),
+        (i + columns) > devices.length ? devices.length : (i + columns),
       );
       rows.add(
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var c = 0; c < columns; c++) ...[
-              if (c > 0) const SizedBox(width: gap),
-              Expanded(
-                child: c < slice.length
-                    ? _buildCard(context, slice[c])
-                    : const SizedBox.shrink(),
-              ),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var c = 0; c < columns; c++) ...[
+                if (c > 0) const SizedBox(width: gap),
+                Expanded(
+                  child: c < slice.length
+                      ? _buildCard(context, slice[c])
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       );
-      if (i + columns < group.length) {
+      if (i + columns < devices.length) {
         rows.add(const SizedBox(height: gap));
       }
     }
-    return Column(children: rows);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final compactDevices = <DeviceConfig>[];
-    final multiDevices = <DeviceConfig>[];
-    final shutterDevices = <DeviceConfig>[];
-
-    for (final d in devices) {
-      if (d.type == DeviceType.rollerShutter) {
-        shutterDevices.add(d);
-      } else if (d.type == DeviceType.powerStrip ||
-          (d.type == DeviceType.wallSwitch && d.channels.length >= 2)) {
-        multiDevices.add(d);
-      } else {
-        compactDevices.add(d);
-      }
-    }
-
-    final nonEmptyGroups = [
-      if (compactDevices.isNotEmpty) 'compact',
-      if (multiDevices.isNotEmpty) 'multi',
-      if (shutterDevices.isNotEmpty) 'shutter',
-    ].length;
-    final showSectionLabels = nonEmptyGroups > 1;
-
     return LayoutBuilder(
       builder: (context, constraints) {
-        final usableWidth = constraints.maxWidth.clamp(0.0, 1360.0) - 48;
-        final compactCols = usableWidth < 500
+        final maxColumns = constraints.maxWidth < 680
             ? 1
-            : (usableWidth < 760 ? 2 : (usableWidth < 1080 ? 3 : 4));
-        final wideCols = usableWidth < 780 ? 1 : 2;
+            : (constraints.maxWidth >= 1260 ? 3 : 2);
+        final columns =
+            devices.length < maxColumns ? devices.length : maxColumns;
+        final containerMaxWidth = devices.length == 1 ? 560.0 : 1080.0;
 
         return Scrollbar(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 36),
             child: Align(
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1312),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (compactDevices.isNotEmpty) ...[
-                      if (showSectionLabels)
-                        _WorkspaceSectionHeader(
-                          title: 'PRISES & INTERRUPTEURS',
-                          count: compactDevices.length,
-                        ),
-                      _buildAlignedRows(context, compactDevices, compactCols),
-                    ],
-                    if (multiDevices.isNotEmpty) ...[
-                      if (compactDevices.isNotEmpty) const SizedBox(height: 24),
-                      if (showSectionLabels)
-                        _WorkspaceSectionHeader(
-                          title: 'MULTIPRISES & CANAUX',
-                          count: multiDevices.length,
-                        ),
-                      _buildAlignedRows(context, multiDevices, wideCols),
-                    ],
-                    if (shutterDevices.isNotEmpty) ...[
-                      if (compactDevices.isNotEmpty || multiDevices.isNotEmpty)
-                        const SizedBox(height: 24),
-                      if (showSectionLabels)
-                        _WorkspaceSectionHeader(
-                          title: 'VOLETS ROULANTS',
-                          count: shutterDevices.length,
-                        ),
-                      _buildAlignedRows(context, shutterDevices, wideCols),
-                    ],
-                  ],
-                ),
+                constraints: BoxConstraints(maxWidth: containerMaxWidth),
+                child: _buildUniformGrid(context, columns),
               ),
             ),
           ),
         );
       },
-    );
-  }
-}
-
-class _WorkspaceSectionHeader extends StatelessWidget {
-  const _WorkspaceSectionHeader({
-    required this.title,
-    required this.count,
-  });
-
-  final String title;
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        children: [
-          Flexible(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: VoltColors.textMuted,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.9,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-            decoration: BoxDecoration(
-              color: VoltColors.surface,
-              borderRadius: BorderRadius.circular(5),
-              border: Border.all(color: VoltColors.borderSubtle),
-            ),
-            child: Text(
-              '$count',
-              style: const TextStyle(
-                color: VoltColors.textSecondary,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -290,12 +187,10 @@ class _DesktopEmptyState extends StatelessWidget {
 
 class _DesktopFilteredEmpty extends StatelessWidget {
   const _DesktopFilteredEmpty({
-    required this.activeOnly,
     required this.hasSearch,
     required this.onReset,
   });
 
-  final bool activeOnly;
   final bool hasSearch;
   final VoidCallback onReset;
 
@@ -303,25 +198,24 @@ class _DesktopFilteredEmpty extends StatelessWidget {
   Widget build(BuildContext context) {
     final msg = hasSearch
         ? 'Aucun appareil ne correspond à votre recherche.'
-        : (activeOnly
-            ? 'Aucun appareil n\'est actuellement allumé.'
-            : 'Aucun appareil dans cette pièce.');
+        : 'Aucun appareil dans cette pièce.';
 
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            hasSearch ? Icons.search_off_rounded : Icons.power_off_rounded,
+            hasSearch ? Icons.search_off_rounded : Icons.devices_other_rounded,
             size: 36,
-            color: VoltColors.textMuted,
+            color: VoltColors.textSecondary,
           ),
           const SizedBox(height: 12),
           Text(
             msg,
             style: const TextStyle(
-              color: VoltColors.textSecondary,
+              color: VoltColors.textPrimary,
               fontSize: 14,
+              fontWeight: FontWeight.w500,
             ),
           ),
           const SizedBox(height: 14),
@@ -330,6 +224,370 @@ class _DesktopFilteredEmpty extends StatelessWidget {
             child: const Text('Afficher tous les appareils'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _LiveStatusPill extends StatelessWidget {
+  const _LiveStatusPill({
+    required this.dotColor,
+    required this.label,
+  });
+
+  final Color dotColor;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: VoltColors.surface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: VoltColors.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6.5,
+            height: 6.5,
+            decoration: BoxDecoration(
+              color: dotColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              color: VoltColors.textSecondary,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WattsStatusPill extends StatelessWidget {
+  const _WattsStatusPill({required this.watts});
+
+  final double watts;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: VoltColors.cyan12,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: VoltColors.cyan28),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.bolt_rounded,
+            size: 12.5,
+            color: VoltColors.accentCyan,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            '${watts.toStringAsFixed(1)} W',
+            style: const TextStyle(
+              color: VoltColors.accentCyan,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LocalModePill extends StatelessWidget {
+  const _LocalModePill({
+    required this.localOnly,
+    required this.onToggle,
+    required this.onSecondaryTap,
+  });
+
+  final bool localOnly;
+  final VoidCallback onToggle;
+  final VoidCallback onSecondaryTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: localOnly
+          ? 'Mode 100 % Local actif (clic droit : détails confidentialité)'
+          : 'Activer le mode 100 % Local (bloquer le cloud)',
+      child: GestureDetector(
+        onSecondaryTap: onSecondaryTap,
+        child: Material(
+          color: localOnly ? VoltColors.emerald14 : VoltColors.surface,
+          shape: StadiumBorder(
+            side: BorderSide(
+              color: localOnly ? VoltColors.emerald40 : VoltColors.border,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onToggle,
+            hoverColor:
+                localOnly ? VoltColors.emerald18 : VoltColors.surfaceElevated,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    localOnly
+                        ? Icons.shield_rounded
+                        : Icons.shield_outlined,
+                    size: 14.5,
+                    color: localOnly
+                        ? VoltColors.accentEmerald
+                        : VoltColors.textSecondary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '100 % Local',
+                    style: TextStyle(
+                      color: localOnly
+                          ? VoltColors.accentEmerald
+                          : VoltColors.textPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderIconButton extends StatelessWidget {
+  const _HeaderIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.loading = false,
+    this.badgeDot = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onTap;
+  final bool loading;
+  final bool badgeDot;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: VoltColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: VoltColors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: VoltColors.surfaceElevated,
+          child: SizedBox(
+            width: 34,
+            height: 34,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (loading)
+                  const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: VoltColors.accentAmber,
+                    ),
+                  )
+                else
+                  Icon(
+                    icon,
+                    size: 17,
+                    color: onTap == null
+                        ? VoltColors.textMuted
+                        : VoltColors.textPrimary,
+                  ),
+                if (badgeDot)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        color: VoltColors.accentAmber,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopRoomFilterBar extends StatelessWidget {
+  const _DesktopRoomFilterBar({
+    required this.rooms,
+    required this.roomCounts,
+    required this.totalCount,
+    required this.selectedRoom,
+    required this.onSelectRoom,
+  });
+
+  final List<String> rooms;
+  final Map<String, int> roomCounts;
+  final int totalCount;
+  final String? selectedRoom;
+  final void Function(String? room) onSelectRoom;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      decoration: const BoxDecoration(
+        color: VoltColors.background,
+        border: Border(
+          bottom: BorderSide(color: VoltColors.borderSubtle),
+        ),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1080),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+            child: Row(
+              children: [
+                _RoomFilterChip(
+                  label: 'Tous',
+                  count: totalCount,
+                  selected: selectedRoom == null,
+                  onTap: () => onSelectRoom(null),
+                ),
+                for (final room in rooms) ...[
+                  const SizedBox(width: 8),
+                  _RoomFilterChip(
+                    icon: roomIcon(room),
+                    label: room,
+                    count: roomCounts[room] ?? 0,
+                    selected: selectedRoom == room,
+                    onTap: () => onSelectRoom(room),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RoomFilterChip extends StatelessWidget {
+  const _RoomFilterChip({
+    this.icon,
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData? icon;
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? VoltColors.amber16 : VoltColors.surface,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: selected ? VoltColors.amber50 : VoltColors.border,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: selected ? VoltColors.amber28 : VoltColors.surfaceElevated,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 14,
+                  color: selected
+                      ? VoltColors.accentAmber
+                      : VoltColors.textSecondary,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  color: selected
+                      ? VoltColors.accentAmber
+                      : VoltColors.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? VoltColors.amber18
+                      : VoltColors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    color: selected
+                        ? VoltColors.accentAmber
+                        : VoltColors.textSecondary,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
