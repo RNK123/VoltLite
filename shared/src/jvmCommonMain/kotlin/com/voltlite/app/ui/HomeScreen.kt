@@ -55,6 +55,9 @@ import com.voltlite.app.model.ConnectionState
 import com.voltlite.app.model.DeviceConfig
 import com.voltlite.app.model.DeviceRuntimeState
 import com.voltlite.app.model.DeviceType
+import com.voltlite.app.platform.LocalVoltPlatform
+import com.voltlite.app.protocol.PhoneSyncClientState
+import com.voltlite.app.protocol.PhoneSyncPeer
 import com.voltlite.app.protocol.PhoneSyncSession
 import com.voltlite.app.ui.theme.VoltBorders
 import com.voltlite.app.ui.theme.VoltBrushes
@@ -180,6 +183,12 @@ fun HomeScreen(
     onStartPhoneSync: () -> Unit,
     onStopPhoneSync: () -> Unit,
     onExportJson: () -> String,
+    phoneSyncClientState: PhoneSyncClientState = PhoneSyncClientState.Idle,
+    onDiscoverPhonePeers: () -> Unit = {},
+    onProbePhonePeer: (String) -> Unit = {},
+    onSyncFromPhone: (PhoneSyncPeer) -> Unit = {},
+    onImportDevicesJson: (String) -> Unit = {},
+    onResetPhoneSyncClient: () -> Unit = {},
     onToggleAllChannels: (String, Boolean) -> Unit = { _, _ -> },
     onRenameChannel: (String, Int, String) -> Unit = { _, _, _ -> },
     updateBannerText: String? = null,
@@ -231,7 +240,10 @@ fun HomeScreen(
         )
 
         if (devices.isEmpty()) {
-            EmptyDevicesState(onAddDevice = onAddDevice)
+            EmptyDevicesState(
+                onAddDevice = onAddDevice,
+                onOpenSync = openSyncDialog
+            )
         } else {
             if (rooms.size > 1) {
                 RoomFilterRow(
@@ -309,6 +321,12 @@ fun HomeScreen(
             onStartPhoneSync = onStartPhoneSync,
             onStopPhoneSync = onStopPhoneSync,
             onExportJson = onExportJson,
+            clientState = phoneSyncClientState,
+            onDiscoverPhones = onDiscoverPhonePeers,
+            onProbePhone = onProbePhonePeer,
+            onSyncFromPhone = onSyncFromPhone,
+            onImportJson = onImportDevicesJson,
+            onResetClient = onResetPhoneSyncClient,
             onDismiss = closeSyncDialog
         )
     }
@@ -709,7 +727,11 @@ private fun RoomChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun EmptyDevicesState(onAddDevice: () -> Unit) {
+private fun EmptyDevicesState(
+    onAddDevice: () -> Unit,
+    onOpenSync: () -> Unit
+) {
+    val isDesktop = LocalVoltPlatform.current.isDesktop
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -770,6 +792,36 @@ private fun EmptyDevicesState(onAddDevice: () -> Unit) {
                             fontWeight = FontWeight.Bold,
                             color = VoltColors.Background
                         )
+                    }
+                }
+                if (isDesktop) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        onClick = onOpenSync,
+                        shape = VoltShapes.Card14,
+                        color = VoltColors.SurfaceElevated,
+                        border = VoltBorders.Amber50,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = VoltIcons.Sync,
+                                contentDescription = null,
+                                tint = VoltColors.AccentAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Synchroniser depuis le téléphone",
+                                fontWeight = FontWeight.SemiBold,
+                                color = VoltColors.AccentAmber,
+                                fontSize = 13.5.sp
+                            )
+                        }
                     }
                 }
             }

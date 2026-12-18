@@ -12,6 +12,9 @@ import com.voltlite.app.platform.VoltPlatform
 import com.voltlite.app.protocol.DeviceController
 import com.voltlite.app.protocol.HybridDeviceController
 import com.voltlite.app.protocol.ImportedTuyaDeviceInfo
+import com.voltlite.app.protocol.PhoneSyncClient
+import com.voltlite.app.protocol.PhoneSyncClientState
+import com.voltlite.app.protocol.PhoneSyncPeer
 import com.voltlite.app.protocol.PhoneSyncSession
 import com.voltlite.app.protocol.SmartLifeImportedDevice
 import com.voltlite.app.protocol.SmartLifeImporter
@@ -81,6 +84,10 @@ class MainViewModel(
     val discoveredDevices: StateFlow<List<DiscoveredTuyaDevice>> = lanResolver.discoveredDevices
     val isScanning: StateFlow<Boolean> = lanResolver.isScanning
     val syncSession: StateFlow<PhoneSyncSession?> = phoneSync.session
+
+    private val _phoneSyncClientState = MutableStateFlow<PhoneSyncClientState>(PhoneSyncClientState.Idle)
+    val phoneSyncClientState: StateFlow<PhoneSyncClientState> = _phoneSyncClientState.asStateFlow()
+    private var phoneSyncClientJob: Job? = null
 
     private val controllers = ConcurrentHashMap<String, DeviceController>()
     private val observerJobs = ConcurrentHashMap<String, Job>()
@@ -473,6 +480,123 @@ class MainViewModel(
 
     fun stopPhoneSyncServer() = phoneSync.stop()
 
+    fun discoverPhoneSyncPeers() {
+        phoneSyncClientJob?.cancel()
+        _phoneSyncClientState.value = PhoneSyncClientState.Searching
+        phoneSyncClientJob = viewModelScope.launch(Dispatchers.IO) {
+            val peers = PhoneSyncClient.discoverPhones()
+            _phoneSyncClientState.value = if (peers.isEmpty()) {
+                PhoneSyncClientState.NotFound
+            } else {
+                PhoneSyncClientState.Found(peers)
+            }
+        }
+    }
+
+    fun probePhoneSyncPeer(addressInput: String) {
+        phoneSyncClientJob?.cancel()
+        _phoneSyncClientState.value = PhoneSyncClientState.Searching
+        phoneSyncClientJob = viewModelScope.launch(Dispatchers.IO) {
+            PhoneSyncClient.probePhone(addressInput)
+                .onSuccess { peer ->
+                    _phoneSyncClientState.value = PhoneSyncClientState.Found(listOf(peer))
+                }
+                .onFailure { err ->
+                    _phoneSyncClientState.value = PhoneSyncClientState.Error(
+                        err.message ?: "Impossible de joindre le téléphone à cette adresse."
+                    )
+                }
+        }
+    }
+
+    fun syncDevicesFromPhone(peer: PhoneSyncPeer) {
+        phoneSyncClientJob?.cancel()
+        _phoneSyncClientState.value = PhoneSyncClientState.Syncing(peer)
+        phoneSyncClientJob = viewModelScope.launch(Dispatchers.IO) {
+            val rawJson = PhoneSyncClient.fetchExportJson(peer.ip, peer.port).getOrElse { err ->
+                _phoneSyncClientState.value = PhoneSyncClientState.Error(
+                    err.message ?: "Échec du transfert depuis ${peer.ip}:${peer.port}."
+                )
+                return@launch
+            }
+            importDevicesFromJsonInternal(rawJson)
+                .onSuccess { count ->
+                    _phoneSyncClientState.value = PhoneSyncClientState.Synced(count, peer)
+                }
+                .onFailure { err ->
+                    _phoneSyncClientState.value = PhoneSyncClientState.Error(
+                        err.message ?: "Données reçues invalides."
+                    )
+                }
+        }
+    }
+
+    fun importDevicesFromJson(rawJson: String) {
+        phoneSyncClientJob?.cancel()
+        phoneSyncClientJob = viewModelScope.launch(Dispatchers.IO) {
+            importDevicesFromJsonInternal(rawJson)
+                .onSuccess { count ->
+                    _phoneSyncClientState.value = PhoneSyncClientState.Synced(count, peer = null)
+                }
+                .onFailure { err ->
+                    _phoneSyncClientState.value = PhoneSyncClientState.Error(
+                        err.message ?: "JSON invalide."
+                    )
+                }
+        }
+    }
+
+    fun resetPhoneSyncClient() {
+        phoneSyncClientJob?.cancel()
+        phoneSyncClientJob = null
+        _phoneSyncClientState.value = PhoneSyncClientState.Idle
+    }
+
+    private suspend fun importDevicesFromJsonInternal(rawJson: String): Result<Int> {
+        val imported = PhoneSyncClient.parseExportedDevices(rawJson).getOrElse {
+            return Result.failure(it)
+        }
+        val toReconnect = mutableListOf<DeviceConfig>()
+        val snapshot = synchronized(deviceLock) {
+            val mutable = _devices.value.toMutableList()
+            val indexById = HashMap<String, Int>(mutable.size + imported.size)
+            val indexByDevId = HashMap<String, Int>(mutable.size + imported.size)
+            mutable.forEachIndexed { idx, cfg ->
+                indexById[cfg.id] = idx
+                if (cfg.deviceId.isNotBlank()) indexByDevId[cfg.deviceId] = idx
+            }
+
+            for (item in imported) {
+                val existingIdx = indexById[item.id]
+                    ?: item.deviceId.takeIf { it.isNotBlank() }?.let { indexByDevId[it] }
+                val existing = existingIdx?.let { mutable[it] }
+                val normalized = if (existing != null) {
+                    item.copy(
+                        id = existing.id,
+                        ip = item.ip.ifBlank { existing.ip }
+                    )
+                } else {
+                    item
+                }
+                if (existingIdx != null) {
+                    mutable[existingIdx] = normalized
+                } else {
+                    indexById[normalized.id] = mutable.size
+                    if (normalized.deviceId.isNotBlank()) indexByDevId[normalized.deviceId] = mutable.size
+                    mutable.add(normalized)
+                }
+                if (needsControllerReconnect(existing, normalized)) toReconnect.add(normalized)
+            }
+            mutable.toList().also(::updateDevicesStateLocked)
+        }
+        persistMutex.withLock { repository.saveDevices(snapshot) }
+        toReconnect.forEach(::reattachController)
+        if (snapshot.any { !HybridDeviceController.isPrivateLanIp(it.ip) }) {
+            lanResolver.resolveMissingIps()
+        }
+        return Result.success(imported.size)
+    }
+
     fun deleteDevice(deviceId: String) {
         detachController(deviceId)
         synchronized(deviceLock) {
@@ -488,6 +612,7 @@ class MainViewModel(
 
     fun close() {
         backgroundDisconnectJob?.cancel()
+        phoneSyncClientJob?.cancel()
         lanResolver.stopScan()
         updateManager.close()
         val syncToStop = phoneSync.takeForShutdown()

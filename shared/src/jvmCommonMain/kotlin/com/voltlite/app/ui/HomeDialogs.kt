@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,6 +36,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voltlite.app.platform.LocalVoltPlatform
+import com.voltlite.app.protocol.PhoneSyncClientState
+import com.voltlite.app.protocol.PhoneSyncPeer
 import com.voltlite.app.protocol.PhoneSyncSession
 import com.voltlite.app.ui.theme.VoltBorders
 import com.voltlite.app.ui.theme.VoltColors
@@ -298,9 +302,29 @@ internal fun SyncDialog(
     onStartPhoneSync: () -> Unit,
     onStopPhoneSync: () -> Unit,
     onExportJson: () -> String,
+    clientState: PhoneSyncClientState = PhoneSyncClientState.Idle,
+    onDiscoverPhones: () -> Unit = {},
+    onProbePhone: (String) -> Unit = {},
+    onSyncFromPhone: (PhoneSyncPeer) -> Unit = {},
+    onImportJson: (String) -> Unit = {},
+    onResetClient: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val platform = LocalVoltPlatform.current
+    if (platform.isDesktop) {
+        DesktopSyncDialog(
+            hasDevices = hasDevices,
+            clientState = clientState,
+            onDiscoverPhones = onDiscoverPhones,
+            onProbePhone = onProbePhone,
+            onSyncFromPhone = onSyncFromPhone,
+            onImportJson = onImportJson,
+            onExportJson = onExportJson,
+            onResetClient = onResetClient,
+            onDismiss = onDismiss
+        )
+        return
+    }
     if (hasDevices) {
         DisposableEffect(Unit) {
             onStartPhoneSync()
@@ -411,4 +435,318 @@ private fun SyncStatusBanner(hasDevices: Boolean, syncSession: PhoneSyncSession?
             color = VoltColors.TextSecondary
         )
     }
+}
+
+@Composable
+private fun DesktopSyncDialog(
+    hasDevices: Boolean,
+    clientState: PhoneSyncClientState,
+    onDiscoverPhones: () -> Unit,
+    onProbePhone: (String) -> Unit,
+    onSyncFromPhone: (PhoneSyncPeer) -> Unit,
+    onImportJson: (String) -> Unit,
+    onExportJson: () -> String,
+    onResetClient: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val platform = LocalVoltPlatform.current
+    var manualAddress by remember { mutableStateOf("") }
+    var showJsonImport by remember { mutableStateOf(false) }
+    var jsonInput by remember { mutableStateOf("") }
+    var copiedMsg by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDiscoverPhones()
+        onDispose { onResetClient() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = VoltColors.Surface,
+        shape = VoltShapes.Card22,
+        titleContentColor = VoltColors.TextPrimary,
+        textContentColor = VoltColors.TextSecondary,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = VoltIcons.Sync,
+                    contentDescription = null,
+                    tint = VoltColors.AccentAmber,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text("Synchro Téléphone", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Sur votre téléphone, ouvrez VoltLite → Menu ⋮ → Synchro Téléphone (même réseau Wi-Fi).",
+                    fontSize = 12.5.sp,
+                    color = VoltColors.TextSecondary
+                )
+
+                when (clientState) {
+                    PhoneSyncClientState.Idle,
+                    PhoneSyncClientState.Searching -> Surface(
+                        shape = VoltShapes.Card14,
+                        color = VoltColors.SurfaceElevated,
+                        border = VoltBorders.Default,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = VoltColors.AccentAmber
+                            )
+                            Text(
+                                text = "Recherche du téléphone sur le Wi-Fi local…",
+                                fontSize = 13.sp,
+                                color = VoltColors.TextPrimary
+                            )
+                        }
+                    }
+
+                    is PhoneSyncClientState.Found -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        clientState.peers.forEach { peer ->
+                            Surface(
+                                shape = VoltShapes.Card14,
+                                color = VoltColors.SurfaceElevated,
+                                border = VoltBorders.Amber50,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Téléphone détecté (${peer.ip}:${peer.port})",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = VoltColors.AccentAmber
+                                    )
+                                    val preview = if (peer.names.isEmpty()) {
+                                        "${peer.deviceCount} appareil(s)"
+                                    } else {
+                                        "${peer.deviceCount} appareil(s) : ${peer.names.take(4).joinToString(", ")}" +
+                                            if (peer.names.size > 4) "…" else ""
+                                    }
+                                    Text(
+                                        text = preview,
+                                        fontSize = 12.sp,
+                                        color = VoltColors.TextSecondary
+                                    )
+                                    Button(
+                                        onClick = { onSyncFromPhone(peer) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = VoltColors.AccentAmber,
+                                            contentColor = VoltColors.Background
+                                        ),
+                                        shape = VoltShapes.Card12
+                                    ) {
+                                        Text(
+                                            text = "Importer (${peer.deviceCount})",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    is PhoneSyncClientState.Syncing -> Surface(
+                        shape = VoltShapes.Card14,
+                        color = VoltColors.SurfaceElevated,
+                        border = VoltBorders.Amber50,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = VoltColors.AccentAmber
+                            )
+                            Text(
+                                text = "Importation depuis ${clientState.peer.ip}…",
+                                fontSize = 13.sp,
+                                color = VoltColors.TextPrimary
+                            )
+                        }
+                    }
+
+                    is PhoneSyncClientState.Synced -> Surface(
+                        shape = VoltShapes.Card14,
+                        color = VoltColors.Emerald14,
+                        border = VoltBorders.Emerald50,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val plural = if (clientState.importedCount > 1) "s" else ""
+                        Text(
+                            text = "${clientState.importedCount} appareil$plural synchronisé$plural avec succès !",
+                            modifier = Modifier.padding(14.dp),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = VoltColors.AccentEmerald
+                        )
+                    }
+
+                    PhoneSyncClientState.NotFound -> Surface(
+                        shape = VoltShapes.Card14,
+                        color = VoltColors.SurfaceElevated,
+                        border = VoltBorders.Default,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Aucun téléphone détecté automatiquement",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VoltColors.TextPrimary
+                            )
+                            Text(
+                                text = "Vérifiez que la fenêtre Synchro est ouverte sur le téléphone, ou saisissez l'adresse IP:port affichée dessus.",
+                                fontSize = 12.sp,
+                                color = VoltColors.TextSecondary
+                            )
+                        }
+                    }
+
+                    is PhoneSyncClientState.Error -> Surface(
+                        shape = VoltShapes.Card14,
+                        color = VoltColors.SurfaceElevated,
+                        border = VoltBorders.Coral60,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = clientState.message,
+                            modifier = Modifier.padding(12.dp),
+                            fontSize = 12.5.sp,
+                            color = VoltColors.AccentCoral
+                        )
+                    }
+                }
+
+                if (clientState !is PhoneSyncClientState.Searching && clientState !is PhoneSyncClientState.Syncing) {
+                    OutlinedButton(
+                        onClick = onDiscoverPhones,
+                        modifier = Modifier.fillMaxWidth(),
+                        border = VoltBorders.Default,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VoltColors.TextPrimary)
+                    ) {
+                        Text("Relancer la recherche Wi-Fi", fontSize = 12.5.sp)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = manualAddress,
+                            onValueChange = { manualAddress = it },
+                            label = { Text("IP:port du téléphone", fontSize = 11.5.sp) },
+                            placeholder = { Text("192.168.1.42:47832", fontSize = 12.sp, color = VoltColors.TextSecondary70) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = { if (manualAddress.isNotBlank()) onProbePhone(manualAddress) }
+                            ),
+                            shape = VoltShapes.Card12,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = VoltColors.AccentAmber,
+                                unfocusedBorderColor = VoltColors.Border,
+                                focusedTextColor = VoltColors.TextPrimary,
+                                unfocusedTextColor = VoltColors.TextPrimary,
+                                focusedLabelColor = VoltColors.AccentAmber,
+                                unfocusedLabelColor = VoltColors.TextSecondary
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { if (manualAddress.isNotBlank()) onProbePhone(manualAddress) },
+                            enabled = manualAddress.isNotBlank(),
+                            border = VoltBorders.Amber50,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VoltColors.AccentAmber)
+                        ) {
+                            Text("OK", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { showJsonImport = !showJsonImport },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (showJsonImport) "Masquer l'import JSON manuel" else "Ou coller la config JSON…",
+                            fontSize = 12.sp,
+                            color = VoltColors.TextSecondary
+                        )
+                    }
+
+                    if (showJsonImport) {
+                        OutlinedTextField(
+                            value = jsonInput,
+                            onValueChange = { jsonInput = it },
+                            label = { Text("JSON copié depuis le téléphone", fontSize = 11.5.sp) },
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = VoltShapes.Card12,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = VoltColors.AccentAmber,
+                                unfocusedBorderColor = VoltColors.Border,
+                                focusedTextColor = VoltColors.TextPrimary,
+                                unfocusedTextColor = VoltColors.TextPrimary
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = { if (jsonInput.isNotBlank()) onImportJson(jsonInput) },
+                            enabled = jsonInput.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                            border = VoltBorders.Amber50,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VoltColors.AccentAmber)
+                        ) {
+                            Text("Importer le JSON", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    if (hasDevices) {
+                        OutlinedButton(
+                            onClick = {
+                                platform.copyToClipboard("VoltLite Config", onExportJson())
+                                copiedMsg = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            border = VoltBorders.Default,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VoltColors.TextSecondary)
+                        ) {
+                            Text(
+                                text = if (copiedMsg) "Config JSON copiée !" else "Copier la config PC (JSON)",
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Fermer", color = VoltColors.AccentAmber)
+            }
+        }
+    )
 }

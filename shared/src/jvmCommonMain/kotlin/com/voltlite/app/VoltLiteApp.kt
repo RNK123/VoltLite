@@ -80,6 +80,7 @@ private fun HomeRoute(
     val localOnlyMode by viewModel.localOnlyMode.collectAsState()
     val hasCloudToken by viewModel.hasCloudToken.collectAsState()
     val syncSession by viewModel.syncSession.collectAsState()
+    val phoneSyncClientState by viewModel.phoneSyncClientState.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
     var showUpdateDialog by remember { mutableStateOf(false) }
 
@@ -112,6 +113,12 @@ private fun HomeRoute(
         onStartPhoneSync = viewModel::startPhoneSyncServer,
         onStopPhoneSync = viewModel::stopPhoneSyncServer,
         onExportJson = viewModel::exportDevicesJson,
+        phoneSyncClientState = phoneSyncClientState,
+        onDiscoverPhonePeers = viewModel::discoverPhoneSyncPeers,
+        onProbePhonePeer = viewModel::probePhoneSyncPeer,
+        onSyncFromPhone = viewModel::syncDevicesFromPhone,
+        onImportDevicesJson = viewModel::importDevicesFromJson,
+        onResetPhoneSyncClient = viewModel::resetPhoneSyncClient,
         updateBannerText = updateBannerText,
         onOpenUpdate = { showUpdateDialog = true },
         onCheckForUpdates = {
