@@ -146,9 +146,16 @@ class DesktopVoltPlatform : VoltPlatform {
                     }
                     extractedJar.delete()
                     val javaBin = File(System.getProperty("java.home"), "bin/java").absolutePath
+                    val cdsArchive = File(updateCacheDir.parentFile, "voltlite.jsa").absolutePath
                     runCatching {
                         ProcessBuilder(
                             javaBin,
+                            "-Xms32m",
+                            "-Xmx256m",
+                            "-XX:TieredStopAtLevel=1",
+                            "-XX:+UseSerialGC",
+                            "-XX:+AutoCreateSharedArchive",
+                            "-XX:SharedArchiveFile=$cdsArchive",
                             "--enable-native-access=ALL-UNNAMED",
                             "-jar",
                             runningJar.absolutePath

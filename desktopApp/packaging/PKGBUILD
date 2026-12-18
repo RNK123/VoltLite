@@ -23,7 +23,16 @@ package() {
 
     install -Dm755 /dev/stdin "$pkgdir/usr/bin/voltlite" <<'EOF'
 #!/usr/bin/env bash
-exec java --enable-native-access=ALL-UNNAMED -jar /usr/lib/voltlite/voltlite.jar "$@"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/VoltLite"
+mkdir -p "$CACHE_DIR" 2>/dev/null || true
+exec java \
+  -Xms32m -Xmx256m \
+  -XX:TieredStopAtLevel=1 \
+  -XX:+UseSerialGC \
+  -XX:+AutoCreateSharedArchive \
+  -XX:SharedArchiveFile="${CACHE_DIR}/voltlite.jsa" \
+  --enable-native-access=ALL-UNNAMED \
+  -jar /usr/lib/voltlite/voltlite.jar "$@"
 EOF
 
     install -Dm644 "$startdir/../assets/voltlite.desktop" \

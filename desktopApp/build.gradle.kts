@@ -53,7 +53,13 @@ tasks.withType<Jar>().configureEach {
 compose.desktop {
     application {
         mainClass = "com.voltlite.desktop.MainKt"
-        jvmArgs("-Dvoltlite.version=$fullAppVersion")
+        jvmArgs(
+            "-Dvoltlite.version=$fullAppVersion",
+            "-Xms32m",
+            "-Xmx256m",
+            "-XX:TieredStopAtLevel=1",
+            "-XX:+UseSerialGC"
+        )
 
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
