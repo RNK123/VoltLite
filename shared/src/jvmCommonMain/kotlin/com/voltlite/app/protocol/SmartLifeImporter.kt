@@ -41,6 +41,23 @@ data class SmartLifeImportedDevice(
 )
 
 @Immutable
+data class SmartLifeHome(
+    val homeId: Long,
+    val name: String
+)
+
+@Immutable
+data class SmartLifePairingToken(
+    val region: String,
+    val token: String,
+    val secret: String,
+    val homeId: Long
+) {
+    val compositeToken: String
+        get() = "$region$token$secret"
+}
+
+@Immutable
 data class DeviceLocalStrategy(
     val shutterControlDp: Int = 1,
     val shutterOpenValue: String = "open",
@@ -125,6 +142,136 @@ object SmartLifeImporter {
         }
     }
 
+    suspend fun fetchHomes(tokenInfo: SmartLifeTokenInfo): List<SmartLifeHome> =
+        withContext(Dispatchers.IO) {
+            val homesResp = customerRequest(tokenInfo, "GET", "/v1.0/m/life/users/homes")
+            val homesArray = homesResp["result"]?.jsonArray ?: return@withContext emptyList()
+            buildList(homesArray.size) {
+                for (homeElem in homesArray) {
+                    val homeObj = homeElem.jsonObject
+                    val homeId = homeObj["ownerId"]?.jsonPrimitive?.longOrNull
+                        ?: homeObj["ownerId"]?.jsonPrimitive?.content?.toLongOrNull()
+                        ?: homeObj["groupId"]?.jsonPrimitive?.longOrNull
+                        ?: homeObj["homeId"]?.jsonPrimitive?.longOrNull
+                        ?: continue
+                    val homeName = homeObj["name"]?.jsonPrimitive?.content
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "Maison"
+                    add(SmartLifeHome(homeId = homeId, name = homeName))
+                }
+            }
+        }
+
+    suspend fun createPairingToken(
+        tokenInfo: SmartLifeTokenInfo,
+        homeId: Long
+    ): SmartLifePairingToken = withContext(Dispatchers.IO) {
+        val fallbackRegion = inferRegionFromEndpoint(tokenInfo.endpoint)
+        val homeIdBody = buildJsonObject {
+            put("homeId", JsonPrimitive(homeId))
+            put("gid", JsonPrimitive(homeId))
+        }.toString()
+        val homeIdParams = buildJsonObject {
+            put("homeId", JsonPrimitive(homeId.toString()))
+        }.toString()
+
+        val attempts: List<() -> JsonObject> = listOf(
+            {
+                customerRequest(
+                    tokenInfo = tokenInfo,
+                    method = "POST",
+                    path = "/v1.0/m/life/devices/pairing/token",
+                    bodyJson = homeIdBody
+                )
+            },
+            {
+                customerRequest(
+                    tokenInfo = tokenInfo,
+                    method = "POST",
+                    path = "/v1.0/m/life/ha/home/pairing/token",
+                    bodyJson = homeIdBody
+                )
+            },
+            {
+                customerRequest(
+                    tokenInfo = tokenInfo,
+                    method = "GET",
+                    path = "/v1.0/m/life/devices/pairing/token",
+                    paramsJson = homeIdParams
+                )
+            }
+        )
+
+        var lastError: Throwable? = null
+        for (attempt in attempts) {
+            val resp = runCatching { attempt() }
+            if (resp.isSuccess) {
+                val resultObj = resp.getOrNull()?.get("result") as? JsonObject
+                if (resultObj != null) {
+                    parsePairingTokenResult(resultObj, homeId, fallbackRegion)?.let { return@withContext it }
+                }
+            } else {
+                lastError = resp.exceptionOrNull()
+            }
+        }
+
+        val detail = lastError?.message?.takeIf { it.isNotBlank() }
+        val message = if (detail != null) {
+            "Impossible de générer un jeton d'appairage Smart Life ($detail). Utilisez le mode « Jeton manuel / Mode local » ou vérifiez votre connexion Smart Life."
+        } else {
+            "Impossible de générer un jeton d'appairage Smart Life. Utilisez le mode « Jeton manuel / Mode local » ou reconnectez votre compte."
+        }
+        throw IllegalStateException(message, lastError)
+    }
+
+    suspend fun pollActivatedDevices(
+        tokenInfo: SmartLifeTokenInfo,
+        token: String,
+        existingDeviceIds: Set<String>,
+        homeId: Long
+    ): List<SmartLifeImportedDevice> = withContext(Dispatchers.IO) {
+        val cleanToken = token.trim()
+        val tokenEndpointDevices = if (cleanToken.isNotEmpty()) {
+            runCatching {
+                val resp = customerRequest(
+                    tokenInfo = tokenInfo,
+                    method = "GET",
+                    path = "/v1.0/m/life/devices/pairing/tokens/$cleanToken",
+                    paramsJson = buildJsonObject {
+                        put("homeId", JsonPrimitive(homeId.toString()))
+                    }.toString()
+                )
+                val result = resp["result"]
+                val devArray = when (result) {
+                    is JsonArray -> result
+                    is JsonObject -> result["successDevices"]?.jsonArray
+                        ?: result["devices"]?.jsonArray
+                    else -> null
+                }
+                devArray?.mapNotNull { elem ->
+                    (elem as? JsonObject)?.let { parseImportedDevice(it, homeName = "Maison") }
+                }.orEmpty()
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val freshFromToken = tokenEndpointDevices.filter {
+            it.id !in existingDeviceIds && it.localKey.isNotBlank()
+        }
+        if (freshFromToken.isNotEmpty()) {
+            return@withContext freshFromToken
+        }
+
+        val allDevices = fetchAllDevices(tokenInfo).getOrDefault(emptyList())
+        val diffDevices = allDevices.filter { it.id !in existingDeviceIds }
+        if (diffDevices.isNotEmpty()) {
+            return@withContext diffDevices
+        }
+
+        tokenEndpointDevices.filter { it.id !in existingDeviceIds }
+    }
+
     suspend fun fetchAllDevices(tokenInfo: SmartLifeTokenInfo): Result<List<SmartLifeImportedDevice>> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -143,23 +290,58 @@ object SmartLifeImporter {
                     )
                     val devArray = devResp["result"]?.jsonArray ?: continue
                     for (devElem in devArray) {
-                        val d = devElem.jsonObject
-                        val id = d["id"]?.jsonPrimitive?.content ?: continue
-                        val rawIp = d["ip"]?.jsonPrimitive?.content.orEmpty()
-                        allDevices += SmartLifeImportedDevice(
-                            id = id,
-                            name = d["name"]?.jsonPrimitive?.content ?: "Appareil Tuya",
-                            localKey = d["local_key"]?.jsonPrimitive?.content.orEmpty(),
-                            category = d["category"]?.jsonPrimitive?.content ?: "cz",
-                            roomName = homeName,
-                            channels = parseChannelsFromStatus(d["status"]?.jsonArray),
-                            lanIp = if (TuyaTransport.isPrivateLanIp(rawIp)) rawIp else ""
-                        )
+                        parseImportedDevice(devElem.jsonObject, homeName)?.let { allDevices += it }
                     }
                 }
                 allDevices
             }
         }
+
+    private fun parseImportedDevice(d: JsonObject, homeName: String): SmartLifeImportedDevice? {
+        val id = d["id"]?.jsonPrimitive?.content
+            ?: d["devId"]?.jsonPrimitive?.content
+            ?: return null
+        val rawIp = d["ip"]?.jsonPrimitive?.content.orEmpty()
+        return SmartLifeImportedDevice(
+            id = id,
+            name = d["name"]?.jsonPrimitive?.content ?: "Appareil Tuya",
+            localKey = d["local_key"]?.jsonPrimitive?.content
+                ?: d["localKey"]?.jsonPrimitive?.content
+                ?: "",
+            category = d["category"]?.jsonPrimitive?.content ?: "cz",
+            roomName = homeName,
+            channels = parseChannelsFromStatus(d["status"]?.jsonArray),
+            lanIp = if (TuyaTransport.isPrivateLanIp(rawIp)) rawIp else ""
+        )
+    }
+
+    internal fun parsePairingTokenResult(
+        result: JsonObject,
+        homeId: Long,
+        fallbackRegion: String
+    ): SmartLifePairingToken? {
+        val token = result["token"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: return null
+        val secret = result["secret"]?.jsonPrimitive?.content.orEmpty()
+        val region = result["region"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+            ?: fallbackRegion
+        return SmartLifePairingToken(
+            region = region,
+            token = token,
+            secret = secret,
+            homeId = homeId
+        )
+    }
+
+    internal fun inferRegionFromEndpoint(endpoint: String): String {
+        val lower = endpoint.lowercase()
+        return when {
+            "tuyaeu" in lower || "-eu" in lower || "-we" in lower || "eu." in lower -> "EU"
+            "tuyaus" in lower || "-us" in lower || "-az" in lower || "us." in lower -> "AZ"
+            "tuyain" in lower || "-in" in lower || "in." in lower -> "IN"
+            "tuyacn" in lower || "-cn" in lower || "-ay" in lower || "cn." in lower -> "AY"
+            else -> "EU"
+        }
+    }
 
     suspend fun fetchDeviceStatus(
         tokenInfo: SmartLifeTokenInfo,
