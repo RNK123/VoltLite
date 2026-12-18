@@ -36,7 +36,8 @@ data class PhoneSyncSession(
 class PhoneSyncServer(
     private val infoProvider: () -> Pair<Int, List<String>>,
     private val jsonProvider: () -> String,
-    private val onSynced: () -> Unit = {}
+    private val onSynced: () -> Unit = {},
+    private val acquireMulticastLock: () -> AutoCloseable = { AutoCloseable {} }
 ) {
     companion object {
         const val DEFAULT_PORT = 47832
@@ -58,6 +59,7 @@ class PhoneSyncServer(
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private var udpSocket: DatagramSocket? = null
+    private var multicastLock: AutoCloseable? = null
     private var executor: ExecutorService? = null
 
     fun start(): PhoneSyncSession? = startInternal(
@@ -121,6 +123,7 @@ class PhoneSyncServer(
 
     private fun startUdpResponder(udpPort: Int, ip: String, tcpPort: Int, pool: ExecutorService) {
         runCatching {
+            multicastLock = runCatching { acquireMulticastLock() }.getOrNull()
             val udp = DatagramSocket(null).apply {
                 reuseAddress = true
                 broadcast = true
@@ -131,6 +134,8 @@ class PhoneSyncServer(
         }.onFailure {
             runCatching { udpSocket?.close() }
             udpSocket = null
+            runCatching { multicastLock?.close() }
+            multicastLock = null
         }
     }
 
@@ -140,6 +145,8 @@ class PhoneSyncServer(
         serverSocket = null
         runCatching { udpSocket?.close() }
         udpSocket = null
+        runCatching { multicastLock?.close() }
+        multicastLock = null
         executor?.shutdownNow()
         executor = null
     }

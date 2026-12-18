@@ -1,6 +1,7 @@
 package com.voltlite.app.update
 
 import com.voltlite.app.platform.VoltPlatform
+import com.voltlite.app.protocol.TuyaCrypto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,7 @@ data class ReleaseAsset(
     val name: String,
     val downloadUrl: String,
     val sizeBytes: Long,
+    val apiUrl: String = "",
 )
 
 @Serializable
@@ -61,10 +63,16 @@ sealed interface UpdateState {
         val statusNote: String? = null,
     ) : UpdateState
     data class Installed(val message: String) : UpdateState
-    data class Error(val message: String, val release: AppReleaseInfo? = null) : UpdateState
+    data class Error(
+        val message: String,
+        val release: AppReleaseInfo? = null,
+        val requiresAuth: Boolean = false,
+    ) : UpdateState
 }
 
 class InstallPermissionRequiredException(message: String) : Exception(message)
+
+class GitHubAuthRequiredException(message: String) : Exception(message)
 
 class AppUpdateManager(
     private val platform: VoltPlatform,
@@ -110,6 +118,16 @@ class AppUpdateManager(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: GitHubAuthRequiredException) {
+                if (force) {
+                    _state.value = UpdateState.Error(
+                        message = e.message ?: "Authentification GitHub requise (dépôt privé).",
+                        release = null,
+                        requiresAuth = true,
+                    )
+                } else {
+                    _state.value = UpdateState.Idle
+                }
             } catch (e: Exception) {
                 if (force) {
                     _state.value = UpdateState.Error(
@@ -154,13 +172,19 @@ class AppUpdateManager(
                 )
                 return@launch
             }
+            val authToken = withContext(Dispatchers.IO) { resolveAuthToken() }
+            val assetUrl = selectDownloadUrl(asset, authToken)
+            val checksumUrl = selectDownloadUrl(checksumAsset, authToken)
+            val useApiOctetStream = authToken != null
             try {
                 _state.value = UpdateState.Downloading(release, 0f, 0L, asset.sizeBytes)
                 downloadToFile(
-                    urlString = asset.downloadUrl,
+                    urlString = assetUrl,
                     dest = targetFile,
                     expectedSize = asset.sizeBytes,
                     maxBytes = MAX_ASSET_DOWNLOAD_BYTES,
+                    authToken = authToken,
+                    acceptHeader = if (useApiOctetStream && asset.apiUrl.isNotBlank()) OCTET_STREAM_MIME else null,
                 ) { progress, downloaded, total ->
                     _state.value = UpdateState.Downloading(release, progress, downloaded, total)
                 }
@@ -168,10 +192,12 @@ class AppUpdateManager(
                 _state.value = UpdateState.Verifying(release)
                 val checksumFile = sanitizeCacheFile(cacheDir, checksumAsset.name)
                 downloadToFile(
-                    urlString = checksumAsset.downloadUrl,
+                    urlString = checksumUrl,
                     dest = checksumFile,
                     expectedSize = checksumAsset.sizeBytes,
                     maxBytes = MAX_CHECKSUM_DOWNLOAD_BYTES,
+                    authToken = authToken,
+                    acceptHeader = if (useApiOctetStream && checksumAsset.apiUrl.isNotBlank()) OCTET_STREAM_MIME else null,
                 ) { _, _, _ -> }
                 val checksumText = withContext(Dispatchers.IO) {
                     val text = checksumFile.readText()
@@ -245,6 +271,16 @@ class AppUpdateManager(
         _state.value = UpdateState.Idle
     }
 
+    fun saveGitHubTokenAndRecheck(rawToken: String) {
+        val cleaned = rawToken.trim()
+        if (cleaned.isEmpty()) {
+            platform.store.remove(KEY_GITHUB_TOKEN)
+        } else {
+            platform.store.putString(KEY_GITHUB_TOKEN, cleaned)
+        }
+        checkForUpdate(force = true)
+    }
+
     fun dismiss() {
         activeJob?.cancel()
         activeJob = null
@@ -258,11 +294,20 @@ class AppUpdateManager(
         activeJob = null
     }
 
+    private fun resolveAuthToken(): String? {
+        platform.store.getString(KEY_GITHUB_TOKEN)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        return platform.resolveGitHubToken()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     private suspend fun fetchLatestRelease(): AppReleaseInfo = withContext(Dispatchers.IO) {
+        val token = resolveAuthToken()
         val connection = (URL(GITHUB_API_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "VoltLite/${platform.appVersion}")
+            if (token != null) {
+                setRequestProperty("Authorization", "Bearer $token")
+            }
             connectTimeout = HTTP_TIMEOUT_MS
             readTimeout = HTTP_TIMEOUT_MS
             instanceFollowRedirects = true
@@ -271,6 +316,18 @@ class AppUpdateManager(
             val code = connection.responseCode
             val stream = if (code >= 400) connection.errorStream else connection.inputStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == HttpURLConnection.HTTP_UNAUTHORIZED ||
+                code == HttpURLConnection.HTTP_FORBIDDEN ||
+                code == HttpURLConnection.HTTP_NOT_FOUND
+            ) {
+                val hint = if (token == null) {
+                    "Le dépôt GitHub VoltLite est privé ou inaccessible sans authentification (HTTP $code). " +
+                        "Renseignez un jeton GitHub (lecture seule) ci-dessous, ou passez le dépôt en public."
+                } else {
+                    "Accès GitHub refusé (HTTP $code). Vérifiez que votre jeton GitHub dispose de l'accès en lecture au dépôt."
+                }
+                throw GitHubAuthRequiredException(hint)
+            }
             if (code != HttpURLConnection.HTTP_OK) {
                 error("Erreur GitHub (HTTP $code) lors de la vérification des mises à jour.")
             }
@@ -285,6 +342,8 @@ class AppUpdateManager(
         dest: File,
         expectedSize: Long,
         maxBytes: Long,
+        authToken: String? = null,
+        acceptHeader: String? = null,
         onProgress: (Float, Long, Long) -> Unit,
     ) = withContext(Dispatchers.IO) {
         var currentUrl = urlString
@@ -295,11 +354,19 @@ class AppUpdateManager(
                 if (!isAllowedDownloadUrl(currentUrl)) {
                     error("URL de téléchargement non autorisée (HTTPS GitHub requis).")
                 }
+                val isApiHost = isGitHubApiHost(currentUrl)
                 val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("User-Agent", "VoltLite/${platform.appVersion}")
+                    // Only attach GitHub auth/Accept on api.github.com; never forward Bearer tokens to CDN redirects.
+                    if (isApiHost && authToken != null) {
+                        setRequestProperty("Authorization", "Bearer $authToken")
+                    }
+                    if (isApiHost && acceptHeader != null) {
+                        setRequestProperty("Accept", acceptHeader)
+                    }
                     connectTimeout = HTTP_TIMEOUT_MS
-                    readTimeout = HTTP_TIMEOUT_MS
+                    readTimeout = DOWNLOAD_READ_TIMEOUT_MS
                     instanceFollowRedirects = false
                 }
                 connection = conn
@@ -361,17 +428,29 @@ class AppUpdateManager(
         const val GITHUB_API_URL = "https://api.github.com/repos/RNK123/VoltLite/releases/latest"
         const val KEY_SKIPPED_VERSION = "skipped_update_version"
         const val KEY_LAST_CHECK_MS = "last_update_check_ms"
+        const val KEY_GITHUB_TOKEN = "github_update_token"
         const val AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
         const val MAX_ASSET_DOWNLOAD_BYTES = 256L * 1024L * 1024L
         const val MAX_CHECKSUM_DOWNLOAD_BYTES = 1L * 1024L * 1024L
         const val MAX_EXTRACTED_ENTRY_BYTES = 256L * 1024L * 1024L
+        private const val OCTET_STREAM_MIME = "application/octet-stream"
         private const val MAX_REDIRECTS = 5
         private const val HTTP_TIMEOUT_MS = 10_000
-        private const val IO_BUFFER_SIZE = 8192
+        private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
+        private const val IO_BUFFER_SIZE = 32_768
         private const val PROGRESS_THROTTLE_MS = 100L
         private const val TAR_BLOCK_SIZE = 512
 
         private val json = Json { ignoreUnknownKeys = true }
+
+        fun isGitHubApiHost(urlString: String): Boolean {
+            val parsed = runCatching { URL(urlString) }.getOrNull() ?: return false
+            return parsed.protocol.equals("https", ignoreCase = true) &&
+                parsed.host.equals("api.github.com", ignoreCase = true)
+        }
+
+        fun selectDownloadUrl(asset: ReleaseAsset, authToken: String?): String =
+            if (!authToken.isNullOrBlank() && asset.apiUrl.isNotBlank()) asset.apiUrl else asset.downloadUrl
 
         fun isAllowedDownloadUrl(urlString: String): Boolean {
             val parsed = runCatching { URL(urlString) }.getOrNull() ?: return false
@@ -459,15 +538,16 @@ class AppUpdateManager(
                 val assetObj = element.jsonObject
                 val name = assetObj["name"]?.jsonPrimitive?.content.orEmpty()
                 val downloadUrl = assetObj["browser_download_url"]?.jsonPrimitive?.content.orEmpty()
+                val apiUrl = assetObj["url"]?.jsonPrimitive?.content.orEmpty()
                 val size = assetObj["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
                 val lower = name.lowercase()
 
                 when {
-                    lower == "sha256sums.txt" -> checksumAsset = ReleaseAsset(name, downloadUrl, size)
+                    lower == "sha256sums.txt" -> checksumAsset = ReleaseAsset(name, downloadUrl, size, apiUrl)
                     isDesktop && lower.endsWith("-linux-x86_64.tar.gz") ->
-                        matchedAsset = ReleaseAsset(name, downloadUrl, size)
+                        matchedAsset = ReleaseAsset(name, downloadUrl, size, apiUrl)
                     !isDesktop && lower.endsWith("-android.apk") ->
-                        matchedAsset = ReleaseAsset(name, downloadUrl, size)
+                        matchedAsset = ReleaseAsset(name, downloadUrl, size, apiUrl)
                 }
             }
 
@@ -509,7 +589,14 @@ class AppUpdateManager(
                     digest.update(buffer, 0, read)
                 }
             }
-            return digest.digest().joinToString("") { "%02x".format(it) }
+            val bytes = digest.digest()
+            val out = CharArray(bytes.size * 2)
+            for (i in bytes.indices) {
+                val v = bytes[i].toInt() and 0xFF
+                out[i * 2] = TuyaCrypto.HEX_CHARS[v ushr 4]
+                out[i * 2 + 1] = TuyaCrypto.HEX_CHARS[v and 0x0F]
+            }
+            return String(out)
         }
 
         fun extractFromTarGz(
@@ -518,9 +605,10 @@ class AppUpdateManager(
             entryPredicate: (String) -> Boolean,
         ): Boolean {
             tarGzFile.inputStream().use { raw ->
-                GZIPInputStream(raw).use { gzip ->
+                GZIPInputStream(raw, IO_BUFFER_SIZE).use { gzip ->
                     val header = ByteArray(TAR_BLOCK_SIZE)
                     val buffer = ByteArray(IO_BUFFER_SIZE)
+                    var nextEntryPathOverride: String? = null
 
                     while (true) {
                         if (!readFully(gzip, header, TAR_BLOCK_SIZE)) return false
@@ -528,15 +616,34 @@ class AppUpdateManager(
 
                         val name = readNullTerminatedAscii(header, 0, 100)
                         val prefix = readNullTerminatedAscii(header, 345, 155)
-                        val fullName = if (prefix.isNotEmpty()) "$prefix/$name" else name
-                        if (fullName.split('/', '\\').any { it == ".." }) return false
+                        val headerName = if (prefix.isNotEmpty()) "$prefix/$name" else name
 
                         val sizeOctal = readNullTerminatedAscii(header, 124, 12).trim()
                         val size = if (sizeOctal.isEmpty()) 0L else (sizeOctal.toLongOrNull(8) ?: return false)
                         if (size < 0L || size > MAX_EXTRACTED_ENTRY_BYTES) return false
                         val typeFlag = header[156].toInt().toChar()
-                        val isRegularFile = typeFlag == '0' || typeFlag == '\u0000'
 
+                        val rem = size % TAR_BLOCK_SIZE
+                        val pad = if (rem == 0L) 0L else TAR_BLOCK_SIZE - rem
+
+                        // Handle PAX extended header ('x') and GNU LongName ('L') for paths > 100 chars.
+                        if ((typeFlag == 'x' || typeFlag == 'L') && size in 1L..65_536L) {
+                            val metaBytes = ByteArray(size.toInt())
+                            if (!readFully(gzip, metaBytes, metaBytes.size)) return false
+                            if (pad > 0L && !skipFully(gzip, pad, buffer)) return false
+                            nextEntryPathOverride = if (typeFlag == 'L') {
+                                readNullTerminatedAscii(metaBytes, 0, metaBytes.size)
+                            } else {
+                                parsePaxPath(metaBytes)
+                            }
+                            continue
+                        }
+
+                        val fullName = nextEntryPathOverride ?: headerName
+                        nextEntryPathOverride = null
+                        if (fullName.split('/', '\\').any { it == ".." }) return false
+
+                        val isRegularFile = typeFlag == '0' || typeFlag == '\u0000'
                         if (isRegularFile && entryPredicate(fullName)) {
                             outputFile.parentFile?.mkdirs()
                             outputFile.outputStream().use { out ->
@@ -551,14 +658,28 @@ class AppUpdateManager(
                             }
                             return true
                         } else {
-                            val rem = size % TAR_BLOCK_SIZE
-                            val pad = if (rem == 0L) 0L else TAR_BLOCK_SIZE - rem
-                            val paddedSize = size + pad
-                            if (!skipFully(gzip, paddedSize, buffer)) return false
+                            if (!skipFully(gzip, size + pad, buffer)) return false
                         }
                     }
                 }
             }
+        }
+
+        private fun parsePaxPath(metaBytes: ByteArray): String? {
+            val text = String(metaBytes, Charsets.UTF_8)
+            var idx = 0
+            while (idx < text.length) {
+                val spaceIdx = text.indexOf(' ', idx)
+                if (spaceIdx <= idx) break
+                val recordLen = text.substring(idx, spaceIdx).toIntOrNull() ?: break
+                if (recordLen <= 0 || idx + recordLen > text.length) break
+                val record = text.substring(spaceIdx + 1, idx + recordLen).trimEnd('\n')
+                if (record.startsWith("path=")) {
+                    return record.removePrefix("path=")
+                }
+                idx += recordLen
+            }
+            return null
         }
 
         private fun readNullTerminatedAscii(bytes: ByteArray, offset: Int, length: Int): String {

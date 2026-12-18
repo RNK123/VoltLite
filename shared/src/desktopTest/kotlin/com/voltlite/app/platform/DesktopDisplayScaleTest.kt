@@ -181,4 +181,22 @@ class DesktopDisplayScaleTest {
         store.putString(DesktopDisplayScale.PREF_USER_ZOOM_KEY, "2.5")
         assertEquals(1.6f, DesktopDisplayScale.loadUserZoom(store), 0.001f)
     }
+
+    @Test
+    fun peekUserZoomFast_readsZoomWithoutJsonParserAndClamps() {
+        val tempDir = java.nio.file.Files.createTempDirectory("voltlite-zoom-test").toFile()
+        try {
+            val missing = java.io.File(tempDir, "missing.json")
+            assertEquals(1.0f, DesktopDisplayScale.peekUserZoomFast(missing), 0.001f)
+
+            val prefs = java.io.File(tempDir, "prefs.json")
+            prefs.writeText("""{"other":"x","desktop_ui_zoom_v1":"1.3","flag":"true"}""")
+            assertEquals(1.3f, DesktopDisplayScale.peekUserZoomFast(prefs), 0.001f)
+
+            prefs.writeText("""{"desktop_ui_zoom_v1": "9.9"}""")
+            assertEquals(1.6f, DesktopDisplayScale.peekUserZoomFast(prefs), 0.001f)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

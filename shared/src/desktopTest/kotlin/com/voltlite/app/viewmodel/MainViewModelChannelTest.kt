@@ -195,4 +195,32 @@ class MainViewModelChannelTest {
         assertFalse(MainViewModel.isGenericChannelName("TV"))
         assertFalse(MainViewModel.isGenericChannelName("Lampe Salon"))
     }
+
+    @Test
+    fun deviceStateFlow_isolatesAndReflectsOptimisticToggle() {
+        val platform = FakeVoltPlatform()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val vm = MainViewModel(platform, scope)
+        try {
+            Thread.sleep(60)
+            val device = DeviceConfig(
+                id = "plug-fast",
+                name = "Prise Bureau",
+                room = "Bureau",
+                type = DeviceType.SMART_PLUG,
+                deviceId = "plug-fast",
+                channels = listOf(ChannelConfig(dpId = 1, name = "Principal"))
+            )
+            vm.addOrUpdateDevice(device)
+            val perDeviceFlow = vm.deviceStateFlow("plug-fast")
+            assertFalse(perDeviceFlow.value.isAnyOn)
+
+            vm.toggleChannel("plug-fast", 1)
+            assertTrue(perDeviceFlow.value.channelStates[1] == true)
+            assertTrue(perDeviceFlow.value.isAnyOn)
+        } finally {
+            vm.close()
+            scope.cancel()
+        }
+    }
 }

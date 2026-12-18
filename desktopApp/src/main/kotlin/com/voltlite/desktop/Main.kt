@@ -38,9 +38,11 @@ private const val BASE_WINDOW_WIDTH_DP = 960f
 private const val BASE_WINDOW_HEIGHT_DP = 720f
 
 fun main() {
-    val platform = DesktopVoltPlatform()
+    var exitCallback: (() -> Unit)? = null
+    val platform = DesktopVoltPlatform(onRestartRequested = { exitCallback?.invoke() })
     DiagnosticLog.install(platform.logDir)
-    val initialUserZoom = DesktopDisplayScale.loadUserZoom(platform.store)
+    // Fast regex peek avoids initializing kotlinx.serialization before the window opens.
+    val initialUserZoom = DesktopDisplayScale.peekUserZoomFast(platform.prefsFile)
     val detectedScale = DesktopDisplayScale.detectSystemScale()
     val initialWindowSize = computeInitialWindowSize(detectedScale * initialUserZoom)
 
@@ -55,19 +57,25 @@ fun main() {
         var currentScreen by remember { mutableStateOf<VoltScreen>(VoltScreen.Home) }
         var userZoom by remember { mutableStateOf(initialUserZoom) }
 
+        val shutdownAndExit = remember {
+            {
+                viewModel.close()
+                appScope.cancel()
+                exitApplication()
+            }
+        }
+        exitCallback = shutdownAndExit
+
         DisposableEffect(Unit) {
             onDispose {
+                exitCallback = null
                 viewModel.close()
                 appScope.cancel()
             }
         }
 
         Window(
-            onCloseRequest = {
-                viewModel.close()
-                appScope.cancel()
-                exitApplication()
-            },
+            onCloseRequest = shutdownAndExit,
             state = windowState,
             title = "VoltLite",
             onPreviewKeyEvent = { event ->

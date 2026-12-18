@@ -33,6 +33,7 @@ interface VoltPlatform {
     suspend fun saveQrAndOpenCompanionApp(content: String, app: CompanionApp): Boolean
     suspend fun installDownloadedUpdate(file: File, releaseTag: String): Result<String>
     fun openUrl(url: String): Boolean
+    fun resolveGitHubToken(): String? = null
 
     companion object {
         const val DEFAULT_QR_SIZE_PX = 512

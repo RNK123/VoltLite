@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -24,12 +23,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
@@ -37,6 +45,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voltlite.app.model.ChannelConfig
@@ -49,14 +58,53 @@ import com.voltlite.app.ui.theme.VoltBrushes
 import com.voltlite.app.ui.theme.VoltColors
 import com.voltlite.app.ui.theme.VoltShapes
 import kotlinx.coroutines.flow.StateFlow
-import java.util.Locale
+import kotlin.math.roundToInt
 
 private val ShutterProgressSpec = spring<Float>(stiffness = Spring.StiffnessMediumLow)
+
+/**
+ * Draws animated background & 1dp rounded border strictly in the Draw phase so state color
+ * transitions run at 60/120 fps with zero card recompositions and zero BorderStroke allocations.
+ */
+@Composable
+private fun AnimatedBentoSurface(
+    onClick: () -> Unit,
+    shape: Shape,
+    cornerRadiusDp: Dp,
+    bgColorState: State<Color>,
+    borderColorState: State<Color>,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = Color.Transparent,
+        modifier = modifier
+            .clip(shape)
+            .drawBehind { drawRect(bgColorState.value) }
+            .drawWithContent {
+                drawContent()
+                val strokePx = 1.dp.toPx()
+                val half = strokePx * 0.5f
+                val radiusPx = cornerRadiusDp.toPx()
+                drawRoundRect(
+                    color = borderColorState.value,
+                    topLeft = Offset(half, half),
+                    size = Size(size.width - strokePx, size.height - strokePx),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    style = Stroke(width = strokePx)
+                )
+            },
+        content = content
+    )
+}
 
 @Composable
 internal fun DeviceBentoSlot(
     device: DeviceConfig,
     runtimeStatesFlow: StateFlow<Map<String, DeviceRuntimeState>>,
+    deviceStateFlowProvider: ((String) -> StateFlow<DeviceRuntimeState>)? = null,
     onOpenDevice: (String) -> Unit,
     onToggleChannel: (String, Int) -> Unit,
     onControlShutter: (String, String) -> Unit,
@@ -64,7 +112,13 @@ internal fun DeviceBentoSlot(
     onRequestRenameChannel: (String, ChannelConfig) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
-    val state by collectDeviceStateAsState(runtimeStatesFlow, device.id)
+    val state by if (deviceStateFlowProvider != null) {
+        remember(deviceStateFlowProvider, device.id) {
+            deviceStateFlowProvider(device.id)
+        }.collectAsState()
+    } else {
+        collectDeviceStateAsState(runtimeStatesFlow, device.id)
+    }
     val openClick = remember(onOpenDevice, device.id) { { onOpenDevice(device.id) } }
 
     when {
@@ -126,22 +180,23 @@ private fun CompactDeviceBentoCard(
     onQuickToggle: () -> Unit
 ) {
     val isOn = state.isAnyOn
-    val bgColor by animateColorAsState(
+    val bgColorState = animateColorAsState(
         targetValue = if (isOn) VoltColors.SurfaceElevated else VoltColors.Surface,
         animationSpec = FastColorSpec,
         label = "cardBg"
     )
-    val borderColor by animateColorAsState(
+    val borderColorState = animateColorAsState(
         targetValue = if (isOn) VoltColors.BorderActive else VoltColors.Border,
         animationSpec = FastColorSpec,
         label = "cardBorder"
     )
 
-    Surface(
+    AnimatedBentoSurface(
         onClick = onClick,
         shape = VoltShapes.Card20,
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
+        cornerRadiusDp = 20.dp,
+        bgColorState = bgColorState,
+        borderColorState = borderColorState,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -205,7 +260,7 @@ private fun CompactDeviceBentoCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val metricText = when (config.type) {
-                    DeviceType.SMART_PLUG -> if (isOn) String.format(Locale.US, "%.0f W", state.power.watts) else "Veille"
+                    DeviceType.SMART_PLUG -> if (isOn) "${state.power.watts.roundToInt()} W" else "Veille"
                     DeviceType.WALL_SWITCH -> if (isOn) "Allumé" else "Éteint"
                     else -> if (isOn) "Allumé" else "Éteint"
                 }
@@ -235,17 +290,17 @@ private fun PowerStripBentoCard(
     onRenameChannel: (ChannelConfig) -> Unit
 ) {
     val isOn = state.isAnyOn
-    val bgColor by animateColorAsState(
+    val bgColorState = animateColorAsState(
         targetValue = if (isOn) VoltColors.SurfaceElevated else VoltColors.Surface,
         animationSpec = FastColorSpec,
         label = "stripBg"
     )
-    val borderColor by animateColorAsState(
+    val borderColorState = animateColorAsState(
         targetValue = if (isOn) VoltColors.BorderEmeraldActive else VoltColors.Border,
         animationSpec = FastColorSpec,
         label = "stripBorder"
     )
-    val masterBg by animateColorAsState(
+    val masterBgState = animateColorAsState(
         targetValue = if (isOn) VoltColors.AccentEmerald else VoltColors.Background,
         animationSpec = FastColorSpec,
         label = "masterBtnBg"
@@ -254,7 +309,7 @@ private fun PowerStripBentoCard(
 
     val unitLabel = if (config.type == DeviceType.WALL_SWITCH) "canaux actifs" else "prises actives"
     val wattsSuffix = if (isOn && state.power.watts >= 0.5) {
-        String.format(Locale.US, " • %.0f W", state.power.watts)
+        " • ${state.power.watts.roundToInt()} W"
     } else {
         ""
     }
@@ -267,11 +322,12 @@ private fun PowerStripBentoCard(
         config.channels.chunked(channelsPerRow)
     }
 
-    Surface(
+    AnimatedBentoSurface(
         onClick = onClick,
         shape = VoltShapes.Card20,
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
+        cornerRadiusDp = 20.dp,
+        bgColorState = bgColorState,
+        borderColorState = borderColorState,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -325,9 +381,12 @@ private fun PowerStripBentoCard(
                     Surface(
                         onClick = handleMasterToggle,
                         shape = CircleShape,
-                        color = masterBg,
+                        color = Color.Transparent,
                         border = if (isOn) VoltBorders.Emerald65 else VoltBorders.Default,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .drawBehind { drawCircle(masterBgState.value) }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -382,7 +441,7 @@ private fun ChannelTile(
 ) {
     val onClick = remember(onToggle, channel.dpId) { { onToggle(channel.dpId) } }
     val handleLongClick = remember(onLongPress, channel) { { onLongPress(channel) } }
-    val tileBg by animateColorAsState(
+    val tileBgState = animateColorAsState(
         targetValue = if (isOn) VoltColors.Amber18 else VoltColors.Background,
         animationSpec = FastColorSpec,
         label = "chTileBg"
@@ -391,9 +450,11 @@ private fun ChannelTile(
 
     Surface(
         shape = VoltShapes.Card14,
-        color = tileBg,
+        color = Color.Transparent,
         border = tileBorder,
         modifier = modifier
+            .clip(VoltShapes.Card14)
+            .drawBehind { drawRect(tileBgState.value) }
     ) {
         if (horizontalLayout) {
             Row(
@@ -466,17 +527,19 @@ private fun RollerShutterBentoCard(
     onAction: (String) -> Unit
 ) {
     val isMoving = state.shutterMoving != ShutterDirection.IDLE
-    val cardBorderColor by animateColorAsState(
+    val cardBgState = remember { androidx.compose.runtime.mutableStateOf(VoltColors.SurfaceElevated) }
+    val cardBorderState = animateColorAsState(
         targetValue = if (isMoving) VoltColors.Cyan45 else VoltColors.Border,
         animationSpec = FastColorSpec,
         label = "shutterCardBorder"
     )
 
-    Surface(
+    AnimatedBentoSurface(
         onClick = onClick,
         shape = VoltShapes.Card20,
-        color = VoltColors.SurfaceElevated,
-        border = BorderStroke(1.dp, cardBorderColor),
+        cornerRadiusDp = 20.dp,
+        bgColorState = cardBgState,
+        borderColorState = cardBorderState,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {

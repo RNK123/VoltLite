@@ -47,7 +47,7 @@ class MainViewModel(
     private val repository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         DeviceRepository(platform.store)
     }
-    private val phoneSync = PhoneSyncController(viewModelScope)
+    private val phoneSync = PhoneSyncController(viewModelScope, platform::acquireMulticastLock)
     private val lanResolver = LanIpResolver(
         scope = viewModelScope,
         acquireMulticastLock = platform::acquireMulticastLock,
@@ -79,11 +79,13 @@ class MainViewModel(
 
     private val updateManager = AppUpdateManager(platform, viewModelScope)
     val updateState: StateFlow<UpdateState> = updateManager.state
-    val appVersion: String = platform.appVersion
+    val appVersion: String
+        get() = platform.appVersion
 
     val discoveredDevices: StateFlow<List<DiscoveredTuyaDevice>> = lanResolver.discoveredDevices
     val isScanning: StateFlow<Boolean> = lanResolver.isScanning
     val syncSession: StateFlow<PhoneSyncSession?> = phoneSync.session
+    val syncError: StateFlow<String?> = phoneSync.error
 
     private val _phoneSyncClientState = MutableStateFlow<PhoneSyncClientState>(PhoneSyncClientState.Idle)
     val phoneSyncClientState: StateFlow<PhoneSyncClientState> = _phoneSyncClientState.asStateFlow()
@@ -91,6 +93,7 @@ class MainViewModel(
 
     private val controllers = ConcurrentHashMap<String, DeviceController>()
     private val observerJobs = ConcurrentHashMap<String, Job>()
+    private val deviceStateFlows = ConcurrentHashMap<String, MutableStateFlow<DeviceRuntimeState>>()
     private val deviceLock = Any()
     private val persistMutex = Mutex()
     private var backgroundDisconnectJob: Job? = null
@@ -165,6 +168,11 @@ class MainViewModel(
     fun preWarmDevice(deviceId: String) {
         controllers[deviceId]?.preWarm(PREWARM_DETAIL_MS)
     }
+
+    fun deviceStateFlow(deviceId: String): StateFlow<DeviceRuntimeState> =
+        deviceStateFlows.computeIfAbsent(deviceId) {
+            MutableStateFlow(_runtimeStates.value[deviceId] ?: EMPTY_RUNTIME_STATE)
+        }.asStateFlow()
 
     fun selectRoom(room: String?) {
         _selectedRoom.value = room
@@ -241,15 +249,21 @@ class MainViewModel(
     fun turnAllOff() {
         val targets = _devices.value.filter { it.channels.isNotEmpty() }
         if (targets.isEmpty()) return
+        val updatedEntries = ArrayList<Pair<String, DeviceRuntimeState>>(targets.size)
         _runtimeStates.update { map ->
             map.toMutableMap().apply {
                 for (cfg in targets) {
                     val cur = this[cfg.id] ?: continue
                     if (cur.isAnyOn) {
-                        this[cfg.id] = cur.copy(channelStates = cur.channelStates.withChannels(cfg.channels, false))
+                        val next = cur.copy(channelStates = cur.channelStates.withChannels(cfg.channels, false))
+                        this[cfg.id] = next
+                        updatedEntries += cfg.id to next
                     }
                 }
             }
+        }
+        for ((id, st) in updatedEntries) {
+            deviceStateFlows[id]?.value = st
         }
         targets.forEach { cfg ->
             launchSetDps(cfg.id, cfg.channels.associate { it.dpId to JsonPrimitive(false) })
@@ -436,6 +450,8 @@ class MainViewModel(
 
     fun checkForUpdatesManual() = updateManager.checkForUpdate(force = true)
 
+    fun saveUpdateGitHubToken(token: String) = updateManager.saveGitHubTokenAndRecheck(token)
+
     fun downloadUpdate(release: AppReleaseInfo) = updateManager.downloadUpdate(release)
 
     fun installReadyUpdate() = updateManager.installReadyUpdate()
@@ -603,6 +619,7 @@ class MainViewModel(
             updateDevicesStateLocked(_devices.value.filterNot { it.id == deviceId })
         }
         persistDevicesAsync()
+        deviceStateFlows.remove(deviceId)
         _runtimeStates.update { if (deviceId in it) it - deviceId else it }
     }
 
@@ -618,6 +635,7 @@ class MainViewModel(
         val syncToStop = phoneSync.takeForShutdown()
         observerJobs.values.forEach { it.cancel() }
         observerJobs.clear()
+        deviceStateFlows.clear()
         val toDisconnect = controllers.values.toList()
         controllers.clear()
         platform.markWifiLockReleased()
@@ -652,10 +670,20 @@ class MainViewModel(
         deviceId: String,
         crossinline transform: (DeviceRuntimeState) -> DeviceRuntimeState
     ) {
+        var published: DeviceRuntimeState? = null
         _runtimeStates.update { map ->
             val cur = map[deviceId] ?: EMPTY_RUNTIME_STATE
             val next = transform(cur)
-            if (next == cur) map else map + (deviceId to next)
+            if (next == cur) {
+                published = null
+                map
+            } else {
+                published = next
+                map + (deviceId to next)
+            }
+        }
+        published?.let { next ->
+            deviceStateFlows.computeIfAbsent(deviceId) { MutableStateFlow(next) }.value = next
         }
     }
 
@@ -714,6 +742,10 @@ class MainViewModel(
         controllers[config.id] = controller
         observerJobs[config.id] = viewModelScope.launch(Dispatchers.Default) {
             controller.state.collect { st ->
+                val flow = deviceStateFlows.computeIfAbsent(config.id) { MutableStateFlow(st) }
+                if (flow.value != st) {
+                    flow.value = st
+                }
                 _runtimeStates.update { map ->
                     if (map[config.id] == st) map else map + (config.id to st)
                 }

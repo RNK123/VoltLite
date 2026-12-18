@@ -45,16 +45,19 @@ class AppUpdateManagerTest {
               "assets": [
                 {
                   "name": "VoltLite-1.4.0-android.apk",
+                  "url": "https://api.github.com/repos/RNK123/VoltLite/releases/assets/101",
                   "browser_download_url": "https://example.com/VoltLite-1.4.0-android.apk",
                   "size": 12345678
                 },
                 {
                   "name": "VoltLite-1.4.0-linux-x86_64.tar.gz",
+                  "url": "https://api.github.com/repos/RNK123/VoltLite/releases/assets/102",
                   "browser_download_url": "https://example.com/VoltLite-1.4.0-linux-x86_64.tar.gz",
                   "size": 34567890
                 },
                 {
                   "name": "SHA256SUMS.txt",
+                  "url": "https://api.github.com/repos/RNK123/VoltLite/releases/assets/103",
                   "browser_download_url": "https://example.com/SHA256SUMS.txt",
                   "size": 256
                 }
@@ -69,12 +72,14 @@ class AppUpdateManagerTest {
         assertEquals("https://github.com/RNK123/VoltLite/releases/tag/v1.4.0", androidRelease.htmlUrl)
         assertNotNull(androidRelease.asset)
         assertEquals("VoltLite-1.4.0-android.apk", androidRelease.asset?.name)
+        assertEquals("https://api.github.com/repos/RNK123/VoltLite/releases/assets/101", androidRelease.asset?.apiUrl)
         assertEquals(12345678L, androidRelease.asset?.sizeBytes)
         assertEquals("SHA256SUMS.txt", androidRelease.checksumAsset?.name)
 
         val desktopRelease = AppUpdateManager.parseReleaseJson(sampleJson, isDesktop = true)
         assertNotNull(desktopRelease.asset)
         assertEquals("VoltLite-1.4.0-linux-x86_64.tar.gz", desktopRelease.asset?.name)
+        assertEquals("https://api.github.com/repos/RNK123/VoltLite/releases/assets/102", desktopRelease.asset?.apiUrl)
         assertEquals(34567890L, desktopRelease.asset?.sizeBytes)
         assertEquals("SHA256SUMS.txt", desktopRelease.checksumAsset?.name)
     }
@@ -171,6 +176,56 @@ class AppUpdateManagerTest {
     }
 
     @Test
+    fun selectDownloadUrl_usesApiEndpointOnlyWhenAuthenticated_andNeverLeaksAuthOffApiHost() {
+        val asset = ReleaseAsset(
+            name = "VoltLite-1.4.0-android.apk",
+            downloadUrl = "https://github.com/RNK123/VoltLite/releases/download/v1.4.0/VoltLite-1.4.0-android.apk",
+            sizeBytes = 1024L,
+            apiUrl = "https://api.github.com/repos/RNK123/VoltLite/releases/assets/101",
+        )
+        assertEquals(asset.downloadUrl, AppUpdateManager.selectDownloadUrl(asset, null))
+        assertEquals(asset.downloadUrl, AppUpdateManager.selectDownloadUrl(asset, "   "))
+        assertEquals(asset.apiUrl, AppUpdateManager.selectDownloadUrl(asset, "ghp_secret"))
+
+        assertTrue(AppUpdateManager.isGitHubApiHost("https://api.github.com/repos/RNK123/VoltLite/releases/assets/101"))
+        assertFalse(AppUpdateManager.isGitHubApiHost("https://objects.githubusercontent.com/signed-url"))
+        assertFalse(AppUpdateManager.isGitHubApiHost("https://github.com/RNK123/VoltLite"))
+        assertFalse(AppUpdateManager.isGitHubApiHost("http://api.github.com/repos/RNK123/VoltLite"))
+    }
+
+    @Test
+    fun extractFromTarGz_supportsPaxLongPathHeader() {
+        val tempDir = Files.createTempDirectory("voltlite-tar-pax-test").toFile()
+        try {
+            val longPath = "VoltLite-1.4.0-very-long-release-folder-name-exceeding-one-hundred-bytes-total-length-for-pax-test/usr/lib/voltlite/voltlite.jar"
+            assertTrue(longPath.length > 100)
+            val payload = "pax-jar-bytes".toByteArray()
+            val tarGz = File(tempDir, "pax.tar.gz")
+
+            val paxRecordBody = "path=$longPath\n"
+            var recLen = paxRecordBody.toByteArray(Charsets.UTF_8).size + 2
+            while ("$recLen $paxRecordBody".toByteArray(Charsets.UTF_8).size != recLen) {
+                recLen = "$recLen $paxRecordBody".toByteArray(Charsets.UTF_8).size
+            }
+            val paxBytes = "$recLen $paxRecordBody".toByteArray(Charsets.UTF_8)
+
+            writeRawTarGz(
+                tarGz,
+                listOf(
+                    Triple("PaxHeaders/voltlite.jar", 'x', paxBytes),
+                    Triple("truncated_name", '0', payload),
+                )
+            )
+            val out = File(tempDir, "out.jar")
+            val ok = AppUpdateManager.extractFromTarGz(tarGz, out) { it.endsWith("/voltlite.jar") }
+            assertTrue(ok)
+            assertArrayEquals(payload, out.readBytes())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun sanitizeCacheFile_blocksPathTraversal() {
         val tempDir = Files.createTempDirectory("voltlite-cache-test").toFile()
         try {
@@ -204,8 +259,12 @@ class AppUpdateManagerTest {
     }
 
     private fun writeTarGz(dest: File, entries: List<Pair<String, ByteArray>>) {
+        writeRawTarGz(dest, entries.map { (name, content) -> Triple(name, '0', content) })
+    }
+
+    private fun writeRawTarGz(dest: File, entries: List<Triple<String, Char, ByteArray>>) {
         val tarBytes = ByteArrayOutputStream()
-        for ((name, content) in entries) {
+        for ((name, typeFlag, content) in entries) {
             val header = ByteArray(512)
             val nameBytes = name.toByteArray(Charsets.UTF_8)
             System.arraycopy(nameBytes, 0, header, 0, minOf(nameBytes.size, 100))
@@ -215,7 +274,7 @@ class AppUpdateManagerTest {
             val octalSize = String.format("%011o\u0000", content.size)
             octalSize.toByteArray(Charsets.US_ASCII).copyInto(header, 124)
             "00000000000\u0000".toByteArray(Charsets.US_ASCII).copyInto(header, 136)
-            header[156] = '0'.code.toByte()
+            header[156] = typeFlag.code.toByte()
             "ustar\u0000".toByteArray(Charsets.US_ASCII).copyInto(header, 257)
             "00".toByteArray(Charsets.US_ASCII).copyInto(header, 263)
 

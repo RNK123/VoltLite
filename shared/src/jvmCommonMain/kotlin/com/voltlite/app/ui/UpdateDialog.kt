@@ -23,14 +23,21 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +61,7 @@ fun UpdateDialog(
     onInstall: () -> Unit,
     onSkipVersion: (String) -> Unit,
     onOpenGitHub: (AppReleaseInfo) -> Unit,
+    onSaveGitHubToken: (String) -> Unit = {},
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -356,11 +364,32 @@ fun UpdateDialog(
                     }
 
                     is UpdateState.Error -> {
+                        var tokenInput by remember { mutableStateOf("") }
                         InfoBanner(
                             text = state.message,
                             background = VoltColors.Coral14,
                             textColor = VoltColors.AccentCoral,
                         )
+                        if (state.requiresAuth) {
+                            Spacer(Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = tokenInput,
+                                onValueChange = { tokenInput = it },
+                                label = { Text("Jeton GitHub (ghp_… ou github_pat_…)", fontSize = 11.5.sp) },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                shape = ButtonShape,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = VoltColors.AccentAmber,
+                                    unfocusedBorderColor = VoltColors.Border,
+                                    focusedTextColor = VoltColors.TextPrimary,
+                                    unfocusedTextColor = VoltColors.TextPrimary,
+                                    focusedLabelColor = VoltColors.AccentAmber,
+                                    unfocusedLabelColor = VoltColors.TextSecondary,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                         Spacer(Modifier.height(16.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -379,14 +408,23 @@ fun UpdateDialog(
                                 }
                             }
                             Button(
-                                onClick = onRetry,
+                                onClick = {
+                                    if (state.requiresAuth && tokenInput.isNotBlank()) {
+                                        onSaveGitHubToken(tokenInput)
+                                    } else {
+                                        onRetry()
+                                    }
+                                },
                                 shape = ButtonShape,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = VoltColors.AccentAmber,
                                     contentColor = VoltColors.Background,
                                 ),
                             ) {
-                                Text("Réessayer", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (state.requiresAuth && tokenInput.isNotBlank()) "Valider" else "Réessayer",
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                         }
                     }

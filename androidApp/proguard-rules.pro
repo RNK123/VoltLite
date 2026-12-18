@@ -14,6 +14,8 @@
     <fields>;
 }
 -keep,includedescriptorclasses class com.voltlite.app.protocol.SmartLifeTokenInfo** { *; }
+-keep,includedescriptorclasses class com.voltlite.app.update.AppReleaseInfo** { *; }
+-keep,includedescriptorclasses class com.voltlite.app.update.ReleaseAsset** { *; }
 
 # Compact DEX string table & allow tighter R8 inlining
 -repackageclasses 'o'

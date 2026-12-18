@@ -16,10 +16,13 @@ import java.io.File
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.TimeUnit
 import java.util.jar.JarFile
 import javax.imageio.ImageIO
 
-class DesktopVoltPlatform : VoltPlatform {
+class DesktopVoltPlatform(
+    private val onRestartRequested: () -> Unit = {}
+) : VoltPlatform {
 
     override val isDesktop: Boolean = true
 
@@ -55,7 +58,9 @@ class DesktopVoltPlatform : VoltPlatform {
             return File(base, "VoltLite/updates").apply { mkdirs() }
         }
 
-    override val store: KeyValueStore = FileKeyValueStore(File(configDir, "prefs.json"))
+    val prefsFile: File = File(configDir, "prefs.json")
+
+    override val store: KeyValueStore = FileKeyValueStore(prefsFile)
 
     override fun setLowLatencyWifiWanted(wanted: Boolean) = Unit
     override fun markWifiLockReleased() = Unit
@@ -145,23 +150,39 @@ class DesktopVoltPlatform : VoltPlatform {
                         )
                     }
                     extractedJar.delete()
+                    file.delete()
+                    val cacheRoot = updateCacheDir.parentFile
+                    val cdsFile = File(cacheRoot, "voltlite.jsa")
+                    // Invalidate stale AppCDS archive before spawning the updated JAR.
+                    runCatching { if (cdsFile.exists()) cdsFile.delete() }
                     val javaBin = File(System.getProperty("java.home"), "bin/java").absolutePath
-                    val cdsArchive = File(updateCacheDir.parentFile, "voltlite.jsa").absolutePath
-                    runCatching {
+                    val nextVersion = AppUpdateManager.stripVersionPrefix(releaseTag)
+                    val launched = runCatching {
                         ProcessBuilder(
                             javaBin,
-                            "-Xms32m",
-                            "-Xmx256m",
+                            "-Dvoltlite.version=$nextVersion",
+                            "-Xms16m",
+                            "-Xmx192m",
+                            "-XX:MinHeapFreeRatio=10",
+                            "-XX:MaxHeapFreeRatio=30",
                             "-XX:TieredStopAtLevel=1",
                             "-XX:+UseSerialGC",
                             "-XX:+AutoCreateSharedArchive",
-                            "-XX:SharedArchiveFile=$cdsArchive",
+                            "-XX:SharedArchiveFile=${cdsFile.absolutePath}",
                             "--enable-native-access=ALL-UNNAMED",
                             "-jar",
                             runningJar.absolutePath
-                        ).start()
+                        )
+                            .redirectInput(ProcessBuilder.Redirect.DISCARD)
+                            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                            .redirectError(ProcessBuilder.Redirect.DISCARD)
+                            .start()
+                        true
+                    }.getOrDefault(false)
+                    if (launched) {
+                        onRestartRequested()
                     }
-                    "Mise à jour $releaseTag installée. VoltLite redémarre (vous pouvez fermer cette fenêtre si l'ancienne reste ouverte)."
+                    "Mise à jour $releaseTag installée. VoltLite redémarre…"
                 } else {
                     val targetPath = if (isUberJar && runningJar != null) {
                         runningJar.absolutePath
@@ -193,13 +214,46 @@ class DesktopVoltPlatform : VoltPlatform {
         }.getOrDefault(false)
     }
 
+    @Volatile
+    private var ghTokenResolved = false
+    @Volatile
+    private var cachedGhToken: String? = null
+
+    override fun resolveGitHubToken(): String? {
+        for (envName in GITHUB_TOKEN_ENV_KEYS) {
+            System.getenv(envName)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        if (ghTokenResolved) return cachedGhToken
+        synchronized(this) {
+            if (ghTokenResolved) return cachedGhToken
+            cachedGhToken = runCatching {
+                val proc = ProcessBuilder("gh", "auth", "token")
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start()
+                if (!proc.waitFor(GH_CLI_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                    proc.destroyForcibly()
+                    return@runCatching null
+                }
+                if (proc.exitValue() != 0) return@runCatching null
+                proc.inputStream.bufferedReader().use { it.readText().trim() }.takeIf { it.isNotEmpty() }
+            }.getOrNull()
+            ghTokenResolved = true
+            return cachedGhToken
+        }
+    }
+
     private fun shellSingleQuote(path: String): String =
         "'${path.replace("'", "'\\''")}'"
+
+    private companion object {
+        val GITHUB_TOKEN_ENV_KEYS = arrayOf("VOLTLITE_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+        const val GH_CLI_TIMEOUT_MS = 1_500L
+    }
 }
 
 private class FileKeyValueStore(private val file: File) : KeyValueStore {
     private val lock = Any()
-    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+    private val json by lazy { Json { prettyPrint = false; ignoreUnknownKeys = true } }
     private var entries: MutableMap<String, String>? = null
 
     private fun loadLocked(): MutableMap<String, String> {
@@ -218,10 +272,11 @@ private class FileKeyValueStore(private val file: File) : KeyValueStore {
     private fun saveLocked(map: Map<String, String>) {
         runCatching {
             file.parentFile?.mkdirs()
+            val encoded = json.encodeToString(map)
             val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.encodeToString(map))
+            tmp.writeText(encoded)
             if (!tmp.renameTo(file)) {
-                file.writeText(json.encodeToString(map))
+                file.writeText(encoded)
                 tmp.delete()
             }
         }
@@ -229,10 +284,13 @@ private class FileKeyValueStore(private val file: File) : KeyValueStore {
 
     override fun getString(key: String): String? = synchronized(lock) { loadLocked()[key] }
 
-    override fun putString(key: String, value: String) = synchronized(lock) {
-        val map = loadLocked()
-        map[key] = value
-        saveLocked(map)
+    override fun putString(key: String, value: String) {
+        synchronized(lock) {
+            val map = loadLocked()
+            if (map[key] == value) return
+            map[key] = value
+            saveLocked(map)
+        }
     }
 
     override fun remove(key: String) = synchronized(lock) {

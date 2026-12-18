@@ -3,6 +3,7 @@ package com.voltlite.app.protocol
 import com.voltlite.app.model.TuyaProtocolVersion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.DatagramPacket
@@ -112,24 +113,84 @@ internal object TuyaTransport {
         return runCatching { InetSocketAddress(InetAddress.getByAddress(bytes), port) }.getOrNull()
     }
 
-    fun findLocalLanIpv4(includeEthAndWifiAlias: Boolean = false): String? = runCatching {
-        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
-        var fallback: String? = null
+    private val IGNORED_IFACE_PREFIXES = arrayOf(
+        "tun", "tap", "wg", "ppp", "rmnet", "ccmni", "v4-",
+        "docker", "virbr", "br-", "veth", "tailscale", "utun", "cni", "podman"
+    )
+
+    internal fun isIgnoredInterfaceName(name: String): Boolean {
+        val lower = name.lowercase()
+        return IGNORED_IFACE_PREFIXES.any { lower.startsWith(it) }
+    }
+
+    fun findLocalLanIpv4(includeEthAndWifiAlias: Boolean = false): String? =
+        findAllLocalLanIpv4s(includeEthAndWifiAlias).firstOrNull()
+
+    fun findAllLocalLanIpv4s(includeEthAndWifiAlias: Boolean = true): List<String> = runCatching {
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching emptyList()
+        val preferred = ArrayList<String>(2)
+        val fallback = ArrayList<String>(2)
         for (iface in interfaces) {
-            if (!iface.isUp || iface.isLoopback) continue
+            if (!iface.isUp || iface.isLoopback || iface.isPointToPoint || iface.isVirtual) continue
             val name = iface.name.lowercase()
-            val preferred = name.startsWith("wlan") ||
-                (includeEthAndWifiAlias && (name.startsWith("wifi") || name.startsWith("eth")))
+            if (isIgnoredInterfaceName(name)) continue
+            val isPreferred = name.startsWith("wlan") || name.startsWith("wlp") ||
+                (includeEthAndWifiAlias && (
+                    name.startsWith("wifi") ||
+                        name.startsWith("eth") ||
+                        name.startsWith("enp") ||
+                        name.startsWith("eno") ||
+                        name.startsWith("ens")
+                    ))
             for (addr in iface.inetAddresses) {
                 if (addr !is Inet4Address || addr.isLoopbackAddress) continue
                 val host = addr.hostAddress ?: continue
                 if (!isPrivateLanIp(host)) continue
-                if (preferred) return@runCatching host
-                if (fallback == null) fallback = host
+                if (isPreferred) {
+                    if (host !in preferred) preferred += host
+                } else {
+                    if (host !in fallback) fallback += host
+                }
             }
         }
-        fallback
-    }.getOrNull()
+        if (preferred.isEmpty()) fallback else preferred + fallback.filterNot { it in preferred }
+    }.getOrElse { emptyList() }
+
+    /**
+     * Reads complete LAN IPv4 entries from Linux/Android `/proc/net/arp` (<1 ms, zero subprocesses).
+     * Used to prioritize known active LAN hosts before sweeping an entire `/24` subnet.
+     */
+    fun readArpLanNeighbors(
+        excludeIps: Set<String> = emptySet(),
+        arpFile: File = File("/proc/net/arp")
+    ): List<String> = runCatching {
+        if (!arpFile.canRead()) return@runCatching emptyList()
+        parseArpTable(arpFile.readText(), excludeIps)
+    }.getOrElse { emptyList() }
+
+    internal fun parseArpTable(content: String, excludeIps: Set<String> = emptySet()): List<String> {
+        val result = LinkedHashSet<String>()
+        var firstLine = true
+        for (rawLine in content.lineSequence()) {
+            if (firstLine) {
+                firstLine = false
+                if (rawLine.startsWith("IP", ignoreCase = true)) continue
+            }
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            val cols = line.split(ARP_WHITESPACE_REGEX)
+            if (cols.size < 3) continue
+            val ip = cols[0]
+            val flags = cols[2]
+            if (flags == "0x0") continue
+            if (ip !in excludeIps && isPrivateLanIp(ip)) {
+                result += ip
+            }
+        }
+        return result.toList()
+    }
+
+    private val ARP_WHITESPACE_REGEX = Regex("\\s+")
 
     fun compactOrTrimGarbage(readBuf: ByteArray, len: Int): Int {
         for (i in 1..len - 4) {

@@ -2,8 +2,20 @@ package com.voltlite.app.protocol
 
 import androidx.compose.runtime.Immutable
 import com.voltlite.app.model.DeviceConfig
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -19,9 +31,12 @@ import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
 data class PhoneSyncPeer(
@@ -50,75 +65,232 @@ object PhoneSyncClient {
 
     private const val DISCOVER_MAGIC = "VOLTLITE_DISCOVER"
     private const val DEFAULT_DISCOVER_TIMEOUT_MS = 2_500L
-    private const val EARLY_EXIT_AFTER_FOUND_MS = 450L
+    private const val EARLY_EXIT_AFTER_FOUND_MS = 350L
     private const val SOCKET_POLL_MS = 180
     private const val UDP_REPLY_BUF_SIZE = 4096
+    private const val TCP_ARP_CONNECT_TIMEOUT_MS = 350
+    private const val TCP_SWEEP_CONNECT_TIMEOUT_MS = 220
+    private const val TCP_SWEEP_HEADSTART_MS = 90L
+    private const val TCP_SWEEP_CONCURRENCY = 64
     private const val HTTP_CONNECT_TIMEOUT_MS = 2_500
-    private const val HTTP_INFO_READ_TIMEOUT_MS = 2_500
+    private const val HTTP_INFO_READ_TIMEOUT_MS = 2_000
     private const val HTTP_EXPORT_READ_TIMEOUT_MS = 5_000
     private const val MAX_EXPORT_BYTES = 4 * 1024 * 1024
 
     private val json = Json { ignoreUnknownKeys = true }
     private val deviceListSerializer = ListSerializer(DeviceConfig.serializer())
 
+    /**
+     * Discovers phones running [PhoneSyncServer] via three complementary strategies in parallel:
+     * 1. Instant ARP-table TCP probe on [udpPort] (~15-30 ms, bypasses Linux UFW UDP broadcast drops
+     *    and Android Wi-Fi broadcast filtering).
+     * 2. Fast parallel `/24` LAN TCP sweep on [udpPort] (~300 ms, works even with cold ARP cache).
+     * 3. UDP broadcast (`VOLTLITE_DISCOVER`) on [udpPort].
+     */
     suspend fun discoverPhones(
         timeoutMs: Long = DEFAULT_DISCOVER_TIMEOUT_MS,
         udpPort: Int = PhoneSyncServer.DEFAULT_PORT,
-        broadcastTargets: List<InetAddress>? = null
+        broadcastTargets: List<InetAddress>? = null,
+        enableTcpLanScan: Boolean = (broadcastTargets == null)
     ): List<PhoneSyncPeer> = withContext(Dispatchers.IO) {
-        val targets = broadcastTargets ?: resolveBroadcastTargets()
-        if (targets.isEmpty()) return@withContext emptyList()
+        val found = ConcurrentHashMap<String, PhoneSyncPeer>()
+        val firstFound = CompletableDeferred<Unit>()
 
-        val found = LinkedHashMap<String, PhoneSyncPeer>()
-        val probeBytes = DISCOVER_MAGIC.toByteArray(Charsets.UTF_8)
-        val recvBuf = ByteArray(UDP_REPLY_BUF_SIZE)
-        val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
+        fun recordPeer(peer: PhoneSyncPeer) {
+            found["${peer.ip}:${peer.port}"] = peer
+            firstFound.complete(Unit)
+        }
 
-        runCatching {
-            DatagramSocket().use { socket ->
-                socket.broadcast = true
-                socket.soTimeout = SOCKET_POLL_MS
+        val effectiveTimeout = timeoutMs.coerceAtLeast(300L)
+        withTimeoutOrNull(effectiveTimeout) {
+            coroutineScope {
+                val udpJob = launch {
+                    discoverViaUdp(
+                        timeoutMs = effectiveTimeout,
+                        udpPort = udpPort,
+                        broadcastTargets = broadcastTargets,
+                        firstFound = firstFound,
+                        onFound = ::recordPeer
+                    )
+                }
 
-                val startMs = System.currentTimeMillis()
-                val deadlineMs = startMs + timeoutMs.coerceAtLeast(300L)
-                var firstFoundAtMs = 0L
-                var nextPulseIndex = 0
-                val pulseOffsetsMs = longArrayOf(0L, 450L, 1_000L)
-
-                while (true) {
-                    val now = System.currentTimeMillis()
-                    if (now >= deadlineMs) break
-                    if (firstFoundAtMs > 0L && now - firstFoundAtMs >= EARLY_EXIT_AFTER_FOUND_MS) break
-
-                    while (nextPulseIndex < pulseOffsetsMs.size && now - startMs >= pulseOffsetsMs[nextPulseIndex]) {
-                        for (addr in targets) {
-                            runCatching {
-                                socket.send(DatagramPacket(probeBytes, probeBytes.size, addr, udpPort))
-                            }
-                        }
-                        nextPulseIndex++
+                val tcpJob = if (enableTcpLanScan) {
+                    launch {
+                        discoverViaTcpLan(
+                            port = udpPort,
+                            firstFound = firstFound,
+                            onFound = ::recordPeer
+                        )
                     }
+                } else {
+                    null
+                }
 
-                    try {
-                        recvPacket.length = recvBuf.size
-                        socket.receive(recvPacket)
-                        val payload = String(recvPacket.data, recvPacket.offset, recvPacket.length, Charsets.UTF_8)
-                        val senderIp = recvPacket.address?.hostAddress.orEmpty()
-                        val peer = parseInfoJson(payload, fallbackIp = senderIp, fallbackPort = udpPort)
-                        if (peer != null) {
-                            val key = "${peer.ip}:${peer.port}"
-                            found[key] = peer
-                            if (firstFoundAtMs == 0L) {
-                                firstFoundAtMs = System.currentTimeMillis()
-                            }
-                        }
-                    } catch (_: SocketTimeoutException) {
-                        // Continue polling until deadline or early exit.
+                // Exit shortly after the first peer responds so discovery feels instantaneous.
+                val stopperJob = launch {
+                    firstFound.await()
+                    delay(EARLY_EXIT_AFTER_FOUND_MS)
+                    udpJob.cancel()
+                    tcpJob?.cancel()
+                }
+
+                udpJob.join()
+                tcpJob?.join()
+                stopperJob.cancel()
+            }
+        }
+        found.values.sortedBy { "${it.ip}:${it.port}" }
+    }
+
+    internal suspend fun discoverViaTcpHosts(
+        hosts: List<String>,
+        port: Int,
+        connectTimeoutMs: Int = TCP_ARP_CONNECT_TIMEOUT_MS,
+        concurrency: Int = TCP_SWEEP_CONCURRENCY
+    ): List<PhoneSyncPeer> = withContext(Dispatchers.IO) {
+        if (hosts.isEmpty()) return@withContext emptyList()
+        val sem = Semaphore(concurrency.coerceAtLeast(1))
+        coroutineScope {
+            hosts.map { ip ->
+                async {
+                    sem.withPermit {
+                        probeTcpHost(ip, port, connectTimeoutMs)
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    private suspend fun discoverViaTcpLan(
+        port: Int,
+        firstFound: CompletableDeferred<Unit>,
+        onFound: (PhoneSyncPeer) -> Unit
+    ) = coroutineScope {
+        val localIps = TuyaTransport.findAllLocalLanIpv4s(includeEthAndWifiAlias = true)
+        if (localIps.isEmpty()) return@coroutineScope
+        val localIpSet = localIps.toSet()
+
+        // 1. Instant ARP-table TCP probe (<30 ms when the phone is already on the LAN).
+        val arpNeighbors = TuyaTransport.readArpLanNeighbors(excludeIps = localIpSet)
+        val arpProbed = HashSet<String>(arpNeighbors.size + localIpSet.size)
+        arpProbed.addAll(localIpSet)
+        if (arpNeighbors.isNotEmpty()) {
+            val arpSem = Semaphore(TCP_SWEEP_CONCURRENCY)
+            arpNeighbors.map { ip ->
+                arpProbed += ip
+                launch {
+                    arpSem.withPermit {
+                        probeTcpHost(ip, port, TCP_ARP_CONNECT_TIMEOUT_MS)?.let(onFound)
+                    }
+                }
+            }.forEach { it.join() }
+        }
+        if (firstFound.isCompleted || !isActive) return@coroutineScope
+
+        // Give UDP a tiny head-start before sweeping the full /24 subnet.
+        withTimeoutOrNull(TCP_SWEEP_HEADSTART_MS) { firstFound.await() }
+        if (firstFound.isCompleted || !isActive) return@coroutineScope
+
+        // 2. Parallel /24 TCP sweep across active LAN prefixes (bypasses UFW UDP conntrack drops).
+        val prefixes = localIps.mapTo(LinkedHashSet()) { it.substringBeforeLast('.') }
+        val sweepSem = Semaphore(TCP_SWEEP_CONCURRENCY)
+        val jobs = ArrayList<kotlinx.coroutines.Job>(prefixes.size * 254)
+        for (prefix in prefixes) {
+            for (host in 1..254) {
+                val ip = "$prefix.$host"
+                if (ip in arpProbed) continue
+                jobs += launch {
+                    if (firstFound.isCompleted) return@launch
+                    sweepSem.withPermit {
+                        if (firstFound.isCompleted) return@withPermit
+                        probeTcpHost(ip, port, TCP_SWEEP_CONNECT_TIMEOUT_MS)?.let(onFound)
                     }
                 }
             }
         }
-        found.values.toList()
+        jobs.forEach { it.join() }
+    }
+
+    private fun probeTcpHost(ip: String, port: Int, connectTimeoutMs: Int): PhoneSyncPeer? {
+        val address = TuyaTransport.parseIpv4SocketAddress(ip, port) ?: InetSocketAddress(ip, port)
+        val reachable = runCatching {
+            Socket().use { sock ->
+                sock.tcpNoDelay = true
+                sock.connect(address, connectTimeoutMs)
+            }
+            true
+        }.getOrDefault(false)
+        if (!reachable) return null
+        val body = httpGetText("http://$ip:$port/info", HTTP_INFO_READ_TIMEOUT_MS).getOrNull() ?: return null
+        return parseInfoJson(body, fallbackIp = ip, fallbackPort = port)
+    }
+
+    private suspend fun discoverViaUdp(
+        timeoutMs: Long,
+        udpPort: Int,
+        broadcastTargets: List<InetAddress>?,
+        firstFound: CompletableDeferred<Unit>,
+        onFound: (PhoneSyncPeer) -> Unit
+    ) {
+        val targets = broadcastTargets ?: resolveBroadcastTargets()
+        if (targets.isEmpty()) return
+
+        val probeBytes = DISCOVER_MAGIC.toByteArray(Charsets.UTF_8)
+        val recvBuf = ByteArray(UDP_REPLY_BUF_SIZE)
+        val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
+        val ctx = currentCoroutineContext()
+
+        runCatching {
+            DatagramSocket().use { socket ->
+                val closeHandle = ctx.job.invokeOnCompletion { runCatching { socket.close() } }
+                try {
+                    socket.broadcast = true
+                    socket.soTimeout = SOCKET_POLL_MS
+
+                    val startMs = System.currentTimeMillis()
+                    val deadlineMs = startMs + timeoutMs
+                    var firstFoundAtMs = 0L
+                    var nextPulseIndex = 0
+                    val pulseOffsetsMs = longArrayOf(0L, 450L, 1_000L)
+
+                    while (ctx.isActive && !socket.isClosed) {
+                        val now = System.currentTimeMillis()
+                        if (now >= deadlineMs) break
+                        if (firstFound.isCompleted && firstFoundAtMs == 0L) {
+                            firstFoundAtMs = now
+                        }
+                        if (firstFoundAtMs > 0L && now - firstFoundAtMs >= EARLY_EXIT_AFTER_FOUND_MS) break
+
+                        while (nextPulseIndex < pulseOffsetsMs.size && now - startMs >= pulseOffsetsMs[nextPulseIndex]) {
+                            for (addr in targets) {
+                                runCatching {
+                                    socket.send(DatagramPacket(probeBytes, probeBytes.size, addr, udpPort))
+                                }
+                            }
+                            nextPulseIndex++
+                        }
+
+                        try {
+                            recvPacket.length = recvBuf.size
+                            socket.receive(recvPacket)
+                            val payload = String(recvPacket.data, recvPacket.offset, recvPacket.length, Charsets.UTF_8)
+                            val senderIp = recvPacket.address?.hostAddress.orEmpty()
+                            val peer = parseInfoJson(payload, fallbackIp = senderIp, fallbackPort = udpPort)
+                            if (peer != null) {
+                                onFound(peer)
+                                if (firstFoundAtMs == 0L) {
+                                    firstFoundAtMs = System.currentTimeMillis()
+                                }
+                            }
+                        } catch (_: SocketTimeoutException) {
+                            // Continue polling until deadline or early exit.
+                        }
+                    }
+                } finally {
+                    closeHandle.dispose()
+                }
+            }
+        }
     }
 
     suspend fun probePhone(

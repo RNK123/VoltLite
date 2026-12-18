@@ -25,9 +25,11 @@ import com.voltlite.app.ui.DeviceDetailScreen
 import com.voltlite.app.ui.HomeScreen
 import com.voltlite.app.ui.UpdateDialog
 import com.voltlite.app.ui.collectDeviceConfigAsState
-import com.voltlite.app.ui.collectDeviceStateAsState
 import com.voltlite.app.update.UpdateState
 import com.voltlite.app.viewmodel.MainViewModel
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private const val NAV_FADE_IN_MS = 100
 private const val NAV_FADE_OUT_MS = 75
@@ -79,22 +81,27 @@ private fun HomeRoute(
     val selectedRoom by viewModel.selectedRoom.collectAsState()
     val localOnlyMode by viewModel.localOnlyMode.collectAsState()
     val hasCloudToken by viewModel.hasCloudToken.collectAsState()
-    val syncSession by viewModel.syncSession.collectAsState()
-    val phoneSyncClientState by viewModel.phoneSyncClientState.collectAsState()
-    val updateState by viewModel.updateState.collectAsState()
     var showUpdateDialog by remember { mutableStateOf(false) }
 
-    val updateBannerText = when (val st = updateState) {
-        is UpdateState.Available -> "Mise à jour v${st.release.version}"
-        is UpdateState.Downloading -> "Mise à jour v${st.release.version}"
-        is UpdateState.Verifying -> "Mise à jour v${st.release.version}"
-        is UpdateState.ReadyToInstall -> "Installer v${st.release.version}"
-        else -> null
+    // Collect only the concise banner label here so download progress ticks (10x/s) never recompose HomeScreen.
+    val updateBannerFlow = remember(viewModel.updateState) {
+        viewModel.updateState.map(::formatUpdateBannerText).distinctUntilChanged()
+    }
+    val updateBannerText by updateBannerFlow.collectAsState(
+        initial = formatUpdateBannerText(viewModel.updateState.value)
+    )
+    val openUpdateDialog = remember { { showUpdateDialog = true } }
+    val checkForUpdates = remember(viewModel) {
+        {
+            showUpdateDialog = true
+            viewModel.checkForUpdatesManual()
+        }
     }
 
     HomeScreen(
         devices = devices,
         runtimeStatesFlow = viewModel.runtimeStates,
+        deviceStateFlowProvider = viewModel::deviceStateFlow,
         selectedRoom = selectedRoom,
         localOnlyMode = localOnlyMode,
         hasCloudToken = hasCloudToken,
@@ -109,50 +116,76 @@ private fun HomeRoute(
         onToggleLocalOnly = viewModel::setLocalOnlyMode,
         onClearCloudToken = viewModel::clearCloudToken,
         onRescanLan = viewModel::rescanAndHealAllLanIps,
-        syncSession = syncSession,
+        syncSessionFlow = viewModel.syncSession,
+        syncErrorFlow = viewModel.syncError,
         onStartPhoneSync = viewModel::startPhoneSyncServer,
         onStopPhoneSync = viewModel::stopPhoneSyncServer,
         onExportJson = viewModel::exportDevicesJson,
-        phoneSyncClientState = phoneSyncClientState,
+        phoneSyncClientStateFlow = viewModel.phoneSyncClientState,
         onDiscoverPhonePeers = viewModel::discoverPhoneSyncPeers,
         onProbePhonePeer = viewModel::probePhoneSyncPeer,
         onSyncFromPhone = viewModel::syncDevicesFromPhone,
         onImportDevicesJson = viewModel::importDevicesFromJson,
         onResetPhoneSyncClient = viewModel::resetPhoneSyncClient,
         updateBannerText = updateBannerText,
-        onOpenUpdate = { showUpdateDialog = true },
-        onCheckForUpdates = {
-            showUpdateDialog = true
-            viewModel.checkForUpdatesManual()
-        },
+        onOpenUpdate = openUpdateDialog,
+        onCheckForUpdates = checkForUpdates,
         appVersion = viewModel.appVersion
     )
 
     if (showUpdateDialog) {
-        UpdateDialog(
-            state = updateState,
-            currentVersion = viewModel.appVersion,
-            onDownload = viewModel::downloadUpdate,
-            onInstall = viewModel::installReadyUpdate,
-            onSkipVersion = { version ->
-                viewModel.skipUpdateVersion(version)
-                showUpdateDialog = false
-            },
-            onOpenGitHub = { release -> viewModel.openUpdateReleasePage(release) },
-            onRetry = viewModel::checkForUpdatesManual,
-            onDismiss = {
-                val shouldReset = when (updateState) {
-                    is UpdateState.Available,
-                    is UpdateState.Downloading,
-                    is UpdateState.Verifying,
-                    is UpdateState.ReadyToInstall -> false
-                    else -> true
-                }
-                if (shouldReset) viewModel.dismissUpdate()
-                showUpdateDialog = false
-            }
+        UpdateDialogHost(
+            viewModel = viewModel,
+            onClose = { showUpdateDialog = false }
         )
     }
+}
+
+private fun formatUpdateBannerText(state: UpdateState): String? = when (state) {
+    is UpdateState.Available -> "Mise à jour v${state.release.version}"
+    is UpdateState.Downloading -> "Mise à jour v${state.release.version}"
+    is UpdateState.Verifying -> "Mise à jour v${state.release.version}"
+    is UpdateState.ReadyToInstall -> "Installer v${state.release.version}"
+    else -> null
+}
+
+@Composable
+private fun UpdateDialogHost(
+    viewModel: MainViewModel,
+    onClose: () -> Unit
+) {
+    val updateState by viewModel.updateState.collectAsState()
+    UpdateDialog(
+        state = updateState,
+        currentVersion = viewModel.appVersion,
+        onDownload = viewModel::downloadUpdate,
+        onInstall = viewModel::installReadyUpdate,
+        onSkipVersion = { version ->
+            viewModel.skipUpdateVersion(version)
+            onClose()
+        },
+        onOpenGitHub = { release -> viewModel.openUpdateReleasePage(release) },
+        onSaveGitHubToken = viewModel::saveUpdateGitHubToken,
+        onRetry = {
+            val st = updateState
+            if (st is UpdateState.Error && st.release != null && !st.requiresAuth) {
+                viewModel.downloadUpdate(st.release)
+            } else {
+                viewModel.checkForUpdatesManual()
+            }
+        },
+        onDismiss = {
+            val shouldReset = when (updateState) {
+                is UpdateState.Available,
+                is UpdateState.Downloading,
+                is UpdateState.Verifying,
+                is UpdateState.ReadyToInstall -> false
+                else -> true
+            }
+            if (shouldReset) viewModel.dismissUpdate()
+            onClose()
+        }
+    )
 }
 
 @Composable
@@ -172,7 +205,8 @@ private fun DetailRoute(
         return
     }
 
-    val st by collectDeviceStateAsState(viewModel.runtimeStates, deviceId)
+    val stateFlow = remember(viewModel, deviceId) { viewModel.deviceStateFlow(deviceId) }
+    val st by stateFlow.collectAsState()
     val onRefresh = remember(viewModel, deviceId) { { viewModel.refreshDevice(deviceId) } }
     val onEditClick = remember(onEdit, deviceId) { { onEdit(deviceId) } }
     val onDelete = remember(viewModel, onBack, deviceId) {

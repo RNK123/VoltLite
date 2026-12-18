@@ -1,6 +1,7 @@
 package com.voltlite.app.platform
 
 import java.awt.Toolkit
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -20,6 +21,7 @@ object DesktopDisplayScale {
     private const val AWT_ALREADY_SCALED_THRESHOLD = 1.05f
     private const val XRDB_TIMEOUT_MS = 150L
     private val XFT_DPI_REGEX = Regex("""(?im)^\s*Xft\.dpi\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*$""")
+    private val FAST_ZOOM_JSON_REGEX = Regex(""""desktop_ui_zoom_v1"\s*:\s*"([0-9]+(?:\.[0-9]+)?)"""")
 
     fun detectSystemScale(
         awtDensity: Float = 1.0f,
@@ -58,6 +60,18 @@ object DesktopDisplayScale {
             ?.coerceIn(MIN_USER_ZOOM, MAX_USER_ZOOM)
             ?.let(::roundToTwoDecimals)
             ?: 1.0f
+
+    /**
+     * Reads the persisted desktop zoom directly from `prefs.json` without initializing
+     * `kotlinx.serialization.json.Json` on the cold-start main thread (<0.3 ms).
+     */
+    fun peekUserZoomFast(prefsFile: File): Float {
+        if (!prefsFile.isFile) return 1.0f
+        val text = runCatching { prefsFile.readText() }.getOrNull() ?: return 1.0f
+        val match = FAST_ZOOM_JSON_REGEX.find(text) ?: return 1.0f
+        val raw = match.groupValues[1].toFloatOrNull() ?: return 1.0f
+        return roundToTwoDecimals(raw.coerceIn(MIN_USER_ZOOM, MAX_USER_ZOOM))
+    }
 
     fun saveUserZoom(store: KeyValueStore, zoom: Float): Float {
         val clamped = roundToTwoDecimals(zoom.coerceIn(MIN_USER_ZOOM, MAX_USER_ZOOM))

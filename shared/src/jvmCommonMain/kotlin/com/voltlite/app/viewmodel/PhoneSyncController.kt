@@ -15,7 +15,10 @@ import kotlinx.coroutines.launch
  * Race-free lifecycle controller for [PhoneSyncServer], ensuring port 47832 is bound
  * exclusively while the Sync dialog is open and closed cleanly off the main thread.
  */
-internal class PhoneSyncController(private val scope: CoroutineScope) {
+internal class PhoneSyncController(
+    private val scope: CoroutineScope,
+    private val acquireMulticastLock: () -> AutoCloseable = { AutoCloseable {} }
+) {
 
     private val lock = Any()
     private var server: PhoneSyncServer? = null
@@ -24,6 +27,9 @@ internal class PhoneSyncController(private val scope: CoroutineScope) {
 
     private val _session = MutableStateFlow<PhoneSyncSession?>(null)
     val session: StateFlow<PhoneSyncSession?> = _session.asStateFlow()
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
 
     val isActive: Boolean
         get() = _session.value != null
@@ -40,6 +46,7 @@ internal class PhoneSyncController(private val scope: CoroutineScope) {
             previous = server
             server = null
         }
+        _error.value = null
         val job = scope.launch(Dispatchers.IO) {
             previous?.stop()
             if (!isCurrent(gen)) return@launch
@@ -47,12 +54,13 @@ internal class PhoneSyncController(private val scope: CoroutineScope) {
             val next = PhoneSyncServer(
                 infoProvider = infoProvider,
                 jsonProvider = jsonProvider,
-                onSynced = { _session.update { it?.copy(synced = true) } }
+                onSynced = { _session.update { it?.copy(synced = true) } },
+                acquireMulticastLock = acquireMulticastLock
             )
             val started = next.start()
             val keep = synchronized(lock) {
                 if (generation == gen) {
-                    server = next
+                    if (started != null) server = next
                     true
                 } else {
                     false
@@ -60,6 +68,10 @@ internal class PhoneSyncController(private val scope: CoroutineScope) {
             }
             if (keep) {
                 _session.value = started
+                if (started == null) {
+                    next.stop()
+                    _error.value = "Impossible de démarrer le serveur Wi-Fi local. Vérifiez que le Wi-Fi est activé (et que le VPN autorise le réseau local)."
+                }
             } else {
                 next.stop()
             }
@@ -74,6 +86,7 @@ internal class PhoneSyncController(private val scope: CoroutineScope) {
     fun stop() {
         val toStop = takeForShutdown()
         _session.value = null
+        _error.value = null
         if (toStop != null) {
             scope.launch(Dispatchers.IO) { toStop.stop() }
         }

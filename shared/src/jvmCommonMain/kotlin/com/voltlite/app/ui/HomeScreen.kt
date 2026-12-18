@@ -3,7 +3,6 @@ package com.voltlite.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,15 +65,19 @@ import com.voltlite.app.ui.theme.VoltBorders
 import com.voltlite.app.ui.theme.VoltBrushes
 import com.voltlite.app.ui.theme.VoltColors
 import com.voltlite.app.ui.theme.VoltShapes
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import java.util.Locale
+import kotlin.math.roundToInt
 
 private const val ALL_ROOMS_KEY = "__all__"
 
 private val GridPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 28.dp)
 private val RoomRowPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp)
+private val NullSyncSessionFlow: StateFlow<PhoneSyncSession?> = MutableStateFlow(null)
+private val NullSyncErrorFlow: StateFlow<String?> = MutableStateFlow(null)
+private val IdleSyncClientFlow: StateFlow<PhoneSyncClientState> = MutableStateFlow(PhoneSyncClientState.Idle)
 
 @Immutable
 private data class HomeHeaderMetrics(
@@ -179,11 +185,13 @@ fun HomeScreen(
     onToggleLocalOnly: (Boolean) -> Unit,
     onClearCloudToken: () -> Unit,
     onRescanLan: () -> Unit,
-    syncSession: PhoneSyncSession?,
     onStartPhoneSync: () -> Unit,
     onStopPhoneSync: () -> Unit,
     onExportJson: () -> String,
-    phoneSyncClientState: PhoneSyncClientState = PhoneSyncClientState.Idle,
+    deviceStateFlowProvider: ((String) -> StateFlow<DeviceRuntimeState>)? = null,
+    syncSessionFlow: StateFlow<PhoneSyncSession?> = NullSyncSessionFlow,
+    syncErrorFlow: StateFlow<String?> = NullSyncErrorFlow,
+    phoneSyncClientStateFlow: StateFlow<PhoneSyncClientState> = IdleSyncClientFlow,
     onDiscoverPhonePeers: () -> Unit = {},
     onProbePhonePeer: (String) -> Unit = {},
     onSyncFromPhone: (PhoneSyncPeer) -> Unit = {},
@@ -227,7 +235,7 @@ fun HomeScreen(
             deviceIds = deviceIds,
             runtimeStatesFlow = runtimeStatesFlow,
             localOnlyMode = localOnlyMode,
-            isSyncActive = syncSession != null,
+            syncSessionFlow = syncSessionFlow,
             updateBannerText = updateBannerText,
             appVersion = appVersion,
             onTurnAllOff = onTurnAllOff,
@@ -253,51 +261,65 @@ fun HomeScreen(
                 )
             }
 
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val columns = when {
-                    maxWidth < 680.dp -> 2
-                    maxWidth <= 1040.dp -> 3
-                    else -> 4
-                }
-                val wideSpan = minOf(2, columns)
-
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    contentPadding = GridPadding,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(
-                        items = filteredDevices,
-                        key = { it.id },
-                        contentType = { cfg ->
-                            if (cfg.type == DeviceType.WALL_SWITCH && cfg.channels.size >= 2) {
-                                DeviceType.POWER_STRIP
-                            } else {
-                                cfg.type
-                            }
-                        },
-                        span = { cfg ->
-                            when {
-                                cfg.type == DeviceType.POWER_STRIP ||
-                                    cfg.type == DeviceType.ROLLER_SHUTTER ||
-                                    (cfg.type == DeviceType.WALL_SWITCH && cfg.channels.size >= 2) ->
-                                    GridItemSpan(wideSpan)
-                                else -> GridItemSpan(1)
-                            }
-                        }
-                    ) { device ->
-                        DeviceBentoSlot(
-                            device = device,
-                            runtimeStatesFlow = runtimeStatesFlow,
-                            onOpenDevice = onOpenDevice,
-                            onToggleChannel = onToggleChannel,
-                            onControlShutter = onControlShutter,
-                            onToggleAllChannels = onToggleAllChannels,
-                            onRequestRenameChannel = requestRenameChannel
-                        )
+            // Compute column count via onSizeChanged instead of BoxWithConstraints to skip subcomposition.
+            val isDesktop = LocalVoltPlatform.current.isDesktop
+            val density = LocalDensity.current
+            var gridWidthPx by remember { mutableIntStateOf(0) }
+            val columns = remember(gridWidthPx, density, isDesktop) {
+                if (gridWidthPx <= 0) {
+                    if (isDesktop) 3 else 2
+                } else {
+                    val widthDp = with(density) { gridWidthPx.toDp() }
+                    when {
+                        widthDp < 680.dp -> 2
+                        widthDp <= 1040.dp -> 3
+                        else -> 4
                     }
+                }
+            }
+            val wideSpan = minOf(2, columns)
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                contentPadding = GridPadding,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { size ->
+                        if (size.width != gridWidthPx) gridWidthPx = size.width
+                    }
+            ) {
+                items(
+                    items = filteredDevices,
+                    key = { it.id },
+                    contentType = { cfg ->
+                        if (cfg.type == DeviceType.WALL_SWITCH && cfg.channels.size >= 2) {
+                            DeviceType.POWER_STRIP
+                        } else {
+                            cfg.type
+                        }
+                    },
+                    span = { cfg ->
+                        when {
+                            cfg.type == DeviceType.POWER_STRIP ||
+                                cfg.type == DeviceType.ROLLER_SHUTTER ||
+                                (cfg.type == DeviceType.WALL_SWITCH && cfg.channels.size >= 2) ->
+                                GridItemSpan(wideSpan)
+                            else -> GridItemSpan(1)
+                        }
+                    }
+                ) { device ->
+                    DeviceBentoSlot(
+                        device = device,
+                        runtimeStatesFlow = runtimeStatesFlow,
+                        deviceStateFlowProvider = deviceStateFlowProvider,
+                        onOpenDevice = onOpenDevice,
+                        onToggleChannel = onToggleChannel,
+                        onControlShutter = onControlShutter,
+                        onToggleAllChannels = onToggleAllChannels,
+                        onRequestRenameChannel = requestRenameChannel
+                    )
                 }
             }
         }
@@ -315,13 +337,14 @@ fun HomeScreen(
     }
 
     if (showSyncDialog) {
-        SyncDialog(
+        SyncDialogHost(
             hasDevices = devices.isNotEmpty(),
-            syncSession = syncSession,
+            syncSessionFlow = syncSessionFlow,
+            syncErrorFlow = syncErrorFlow,
+            phoneSyncClientStateFlow = phoneSyncClientStateFlow,
             onStartPhoneSync = onStartPhoneSync,
             onStopPhoneSync = onStopPhoneSync,
             onExportJson = onExportJson,
-            clientState = phoneSyncClientState,
             onDiscoverPhones = onDiscoverPhonePeers,
             onProbePhone = onProbePhonePeer,
             onSyncFromPhone = onSyncFromPhone,
@@ -345,11 +368,47 @@ fun HomeScreen(
 }
 
 @Composable
+private fun SyncDialogHost(
+    hasDevices: Boolean,
+    syncSessionFlow: StateFlow<PhoneSyncSession?>,
+    syncErrorFlow: StateFlow<String?>,
+    phoneSyncClientStateFlow: StateFlow<PhoneSyncClientState>,
+    onStartPhoneSync: () -> Unit,
+    onStopPhoneSync: () -> Unit,
+    onExportJson: () -> String,
+    onDiscoverPhones: () -> Unit,
+    onProbePhone: (String) -> Unit,
+    onSyncFromPhone: (PhoneSyncPeer) -> Unit,
+    onImportJson: (String) -> Unit,
+    onResetClient: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val syncSession by syncSessionFlow.collectAsState()
+    val syncError by syncErrorFlow.collectAsState()
+    val clientState by phoneSyncClientStateFlow.collectAsState()
+    SyncDialog(
+        hasDevices = hasDevices,
+        syncSession = syncSession,
+        syncError = syncError,
+        onStartPhoneSync = onStartPhoneSync,
+        onStopPhoneSync = onStopPhoneSync,
+        onExportJson = onExportJson,
+        clientState = clientState,
+        onDiscoverPhones = onDiscoverPhones,
+        onProbePhone = onProbePhone,
+        onSyncFromPhone = onSyncFromPhone,
+        onImportJson = onImportJson,
+        onResetClient = onResetClient,
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
 private fun HomeTopSection(
     deviceIds: List<String>,
     runtimeStatesFlow: StateFlow<Map<String, DeviceRuntimeState>>,
     localOnlyMode: Boolean,
-    isSyncActive: Boolean,
+    syncSessionFlow: StateFlow<PhoneSyncSession?>,
     updateBannerText: String?,
     appVersion: String,
     onTurnAllOff: () -> Unit,
@@ -362,6 +421,10 @@ private fun HomeTopSection(
 ) {
     val haptic = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
+    val isSyncActiveFlow = remember(syncSessionFlow) {
+        syncSessionFlow.map { it != null }.distinctUntilChanged()
+    }
+    val isSyncActive by isSyncActiveFlow.collectAsState(initial = syncSessionFlow.value != null)
 
     val initialMetrics = remember(runtimeStatesFlow, deviceIds) {
         computeHeaderMetrics(deviceIds, runtimeStatesFlow.value)
@@ -631,7 +694,7 @@ private fun HomeDashboardBar(
                         )
                         Spacer(Modifier.width(3.dp))
                         Text(
-                            text = String.format(Locale.US, "%.0f W", totalWatts),
+                            text = "${totalWatts.roundToInt()} W",
                             style = MaterialTheme.typography.labelMedium,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,

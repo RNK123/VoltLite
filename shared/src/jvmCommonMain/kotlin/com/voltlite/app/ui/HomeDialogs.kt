@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -299,6 +301,7 @@ internal fun PrivacyDialog(
 internal fun SyncDialog(
     hasDevices: Boolean,
     syncSession: PhoneSyncSession?,
+    syncError: String? = null,
     onStartPhoneSync: () -> Unit,
     onStopPhoneSync: () -> Unit,
     onExportJson: () -> String,
@@ -352,7 +355,12 @@ internal fun SyncDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SyncStatusBanner(hasDevices = hasDevices, syncSession = syncSession)
+                SyncStatusBanner(
+                    hasDevices = hasDevices,
+                    syncSession = syncSession,
+                    syncError = syncError,
+                    onRetry = onStartPhoneSync
+                )
                 if (hasDevices) {
                     OutlinedButton(
                         onClick = {
@@ -380,7 +388,12 @@ internal fun SyncDialog(
 }
 
 @Composable
-private fun SyncStatusBanner(hasDevices: Boolean, syncSession: PhoneSyncSession?) {
+private fun SyncStatusBanner(
+    hasDevices: Boolean,
+    syncSession: PhoneSyncSession?,
+    syncError: String?,
+    onRetry: () -> Unit
+) {
     when {
         !hasDevices -> Text(
             text = "Ajoutez d'abord au moins un appareil sur votre téléphone avant de synchroniser.",
@@ -418,22 +431,58 @@ private fun SyncStatusBanner(hasDevices: Boolean, syncSession: PhoneSyncSession?
                     color = VoltColors.AccentAmber
                 )
                 Text(
-                    text = "Ouvrez VoltLite sur votre PC et cliquez sur « Synchro Mobile » : la détection est automatique (aucun code à taper).",
+                    text = "Ouvrez VoltLite sur votre PC puis Menu ⋮ → « Synchro Téléphone » : la détection est automatique (aucun code à taper).",
                     fontSize = 12.sp,
                     color = VoltColors.TextSecondary
                 )
                 Text(
                     text = "Wi-Fi local : ${syncSession.ip}:${syncSession.port}",
-                    fontSize = 11.sp,
-                    color = VoltColors.TextSecondary75
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = VoltColors.TextPrimary92
                 )
             }
         }
-        else -> Text(
-            text = "Démarrage du serveur Wi-Fi local…",
-            fontSize = 13.sp,
-            color = VoltColors.TextSecondary
-        )
+        syncError != null -> Surface(
+            shape = VoltShapes.Card14,
+            color = VoltColors.SurfaceElevated,
+            border = VoltBorders.Coral60,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = syncError,
+                    fontSize = 12.5.sp,
+                    color = VoltColors.AccentCoral
+                )
+                OutlinedButton(
+                    onClick = onRetry,
+                    modifier = Modifier.fillMaxWidth(),
+                    border = VoltBorders.Amber50,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VoltColors.AccentAmber)
+                ) {
+                    Text("Réessayer", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        else -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = VoltColors.AccentAmber
+            )
+            Text(
+                text = "Démarrage du serveur Wi-Fi local…",
+                fontSize = 13.sp,
+                color = VoltColors.TextSecondary
+            )
+        }
     }
 }
 
@@ -479,9 +528,12 @@ private fun DesktopSyncDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
-                    text = "Sur votre téléphone, ouvrez VoltLite → Menu ⋮ → Synchro Téléphone (même réseau Wi-Fi).",
+                    text = "Sur votre téléphone, ouvrez VoltLite → Menu ⋮ → Synchro Téléphone (même réseau Wi-Fi, sans VPN bloquant le LAN).",
                     fontSize = 12.5.sp,
                     color = VoltColors.TextSecondary
                 )
@@ -618,7 +670,7 @@ private fun DesktopSyncDialog(
                                 color = VoltColors.TextPrimary
                             )
                             Text(
-                                text = "Vérifiez que la fenêtre Synchro est ouverte sur le téléphone, ou saisissez l'adresse IP:port affichée dessus.",
+                                text = "Vérifiez que la fenêtre Synchro est ouverte sur le téléphone (même Wi-Fi, VPN désactivé ou accès LAN autorisé), ou saisissez l'adresse IP:port affichée dessus.",
                                 fontSize = 12.sp,
                                 color = VoltColors.TextSecondary
                             )

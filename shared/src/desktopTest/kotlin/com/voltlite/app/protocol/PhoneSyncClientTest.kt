@@ -127,6 +127,70 @@ class PhoneSyncClientTest {
             }
         }
     }
+
+    @Test
+    fun tcpHostDiscovery_findsServerEvenWhenUdpIsBlockedOrDisabled() {
+        runBlocking {
+            var lockAcquired = false
+            var lockReleased = false
+            val server = PhoneSyncServer(
+                infoProvider = { expectedDevices.size to expectedDevices.map { it.name } },
+                jsonProvider = { exportedJson() },
+                acquireMulticastLock = {
+                    lockAcquired = true
+                    AutoCloseable { lockReleased = true }
+                }
+            )
+            try {
+                // UDP disabled (simulates UFW dropping UDP broadcast replies or router broadcast isolation)
+                val session = server.startInternal(preferredPort = 0, udpPort = null, ipOverride = "127.0.0.1")
+                assertNotNull(session)
+                assertFalse(lockAcquired)
+
+                val peers = PhoneSyncClient.discoverViaTcpHosts(
+                    hosts = listOf("127.0.0.1"),
+                    port = session!!.port
+                )
+                assertEquals(1, peers.size)
+                assertEquals("127.0.0.1", peers.first().ip)
+                assertEquals(session.port, peers.first().port)
+                assertEquals(expectedDevices.size, peers.first().deviceCount)
+            } finally {
+                server.stop()
+            }
+
+            // Now verify MulticastLock lifecycle when UDP responder is enabled.
+            val udpSession = server.startInternal(preferredPort = 0, udpPort = 0, ipOverride = "127.0.0.1")
+            assertNotNull(udpSession)
+            assertTrue(lockAcquired)
+            assertFalse(lockReleased)
+            server.stop()
+            assertTrue(lockReleased)
+        }
+    }
+
+    @Test
+    fun arpTableParserAndInterfaceFilter_workAsExpected() {
+        val sampleArp = """
+            IP address       HW type     Flags       HW address            Mask     Device
+            192.168.1.18     0x1         0x2         ea:5b:30:f7:2a:44     *        wlan0
+            192.168.1.14     0x1         0x2         11:22:33:44:55:66     *        wlan0
+            192.168.1.99     0x1         0x0         00:00:00:00:00:00     *        wlan0
+            8.8.8.8          0x1         0x2         aa:bb:cc:dd:ee:ff     *        wlan0
+            10.0.0.5         0x1         0x2         aa:bb:cc:dd:ee:01     *        eth0
+        """.trimIndent()
+
+        val parsed = TuyaTransport.parseArpTable(sampleArp, excludeIps = setOf("192.168.1.14"))
+        assertEquals(listOf("192.168.1.18", "10.0.0.5"), parsed)
+
+        assertTrue(TuyaTransport.isIgnoredInterfaceName("tun0"))
+        assertTrue(TuyaTransport.isIgnoredInterfaceName("wg0"))
+        assertTrue(TuyaTransport.isIgnoredInterfaceName("docker0"))
+        assertTrue(TuyaTransport.isIgnoredInterfaceName("rmnet_data0"))
+        assertTrue(TuyaTransport.isIgnoredInterfaceName("tailscale0"))
+        assertFalse(TuyaTransport.isIgnoredInterfaceName("wlan0"))
+        assertFalse(TuyaTransport.isIgnoredInterfaceName("enp4s0"))
+    }
 }
 
 // Temporary local serialization helper to avoid extra module dependencies.
