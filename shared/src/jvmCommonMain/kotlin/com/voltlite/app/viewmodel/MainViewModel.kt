@@ -7,6 +7,7 @@ import com.voltlite.app.model.DeviceRuntimeState
 import com.voltlite.app.model.DeviceType
 import com.voltlite.app.model.DiscoveredTuyaDevice
 import com.voltlite.app.model.ShutterDirection
+import com.voltlite.app.model.TuyaProtocolVersion
 import com.voltlite.app.platform.VoltPlatform
 import com.voltlite.app.protocol.DeviceController
 import com.voltlite.app.protocol.HybridDeviceController
@@ -15,6 +16,9 @@ import com.voltlite.app.protocol.PhoneSyncSession
 import com.voltlite.app.protocol.SmartLifeImportedDevice
 import com.voltlite.app.protocol.SmartLifeImporter
 import com.voltlite.app.protocol.SmartLifeTokenInfo
+import com.voltlite.app.update.AppReleaseInfo
+import com.voltlite.app.update.AppUpdateManager
+import com.voltlite.app.update.UpdateState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +71,13 @@ class MainViewModel(
     private val _hasCloudToken = MutableStateFlow(false)
     val hasCloudToken: StateFlow<Boolean> = _hasCloudToken.asStateFlow()
 
+    private val _smartLifeTokenFlow = MutableStateFlow<SmartLifeTokenInfo?>(null)
+    val smartLifeTokenFlow: StateFlow<SmartLifeTokenInfo?> = _smartLifeTokenFlow.asStateFlow()
+
+    private val updateManager = AppUpdateManager(platform, viewModelScope)
+    val updateState: StateFlow<UpdateState> = updateManager.state
+    val appVersion: String = platform.appVersion
+
     val discoveredDevices: StateFlow<List<DiscoveredTuyaDevice>> = lanResolver.discoveredDevices
     val isScanning: StateFlow<Boolean> = lanResolver.isScanning
     val syncSession: StateFlow<PhoneSyncSession?> = phoneSync.session
@@ -89,8 +100,7 @@ class MainViewModel(
             val token = repository.loadSmartLifeToken()
             val loaded = repository.loadDevices()
             _localOnlyMode.value = localOnly
-            smartLifeToken = token
-            _hasCloudToken.value = token != null
+            setSmartLifeToken(token)
             synchronized(deviceLock) { updateDevicesStateLocked(loaded) }
             loaded.forEach { attachController(it, warmOnConnect = isForeground) }
             if (loaded.any { !HybridDeviceController.isPrivateLanIp(it.ip) }) {
@@ -99,6 +109,10 @@ class MainViewModel(
             if (!localOnly && token != null) {
                 syncDeviceStrategies()
             }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(UPDATE_STARTUP_DELAY_MS)
+            updateManager.checkForUpdate(force = false)
         }
     }
 
@@ -164,6 +178,28 @@ class MainViewModel(
             cur.copy(channelStates = cur.channelStates.withChannels(config.channels, turnOn))
         }
         launchSetDps(deviceId, dps)
+    }
+
+    fun renameChannel(deviceId: String, dpId: Int, newName: String) {
+        val trimmed = newName.trim().take(MAX_CHANNEL_NAME_LENGTH)
+        if (trimmed.isEmpty()) return
+        val changed = synchronized(deviceLock) {
+            val currentList = _devices.value
+            val idx = currentList.indexOfFirst { it.id == deviceId }
+            if (idx < 0) return@synchronized false
+            val cfg = currentList[idx]
+            val chIdx = cfg.channels.indexOfFirst { it.dpId == dpId }
+            if (chIdx < 0 || cfg.channels[chIdx].name == trimmed) return@synchronized false
+            val updatedChannels = cfg.channels.toMutableList().apply {
+                set(chIdx, get(chIdx).copy(name = trimmed))
+            }
+            val updatedList = currentList.toMutableList().apply {
+                set(idx, cfg.copy(channels = updatedChannels))
+            }
+            updateDevicesStateLocked(updatedList)
+            true
+        }
+        if (changed) persistDevicesAsync()
     }
 
     fun setCountdown(deviceId: String, seconds: Int) {
@@ -244,9 +280,8 @@ class MainViewModel(
         imported: List<SmartLifeImportedDevice>
     ) {
         val toReconnect = withContext(Dispatchers.IO) {
-            smartLifeToken = tokenInfo
+            setSmartLifeToken(tokenInfo)
             repository.saveSmartLifeToken(tokenInfo)
-            _hasCloudToken.value = true
 
             val changed = mutableListOf<DeviceConfig>()
             val snapshot = synchronized(deviceLock) {
@@ -303,6 +338,107 @@ class MainViewModel(
         lanResolver.resolveMissingIps()
     }
 
+    suspend fun importPairedSmartLifeDevice(
+        tokenInfo: SmartLifeTokenInfo,
+        imported: SmartLifeImportedDevice,
+        customName: String,
+        customRoom: String,
+        customType: DeviceType,
+        customChannels: List<ChannelConfig>
+    ) {
+        val finalName = customName.trim().ifBlank { imported.name }
+        val finalRoom = customRoom.trim().ifBlank { imported.roomName.ifBlank { DEFAULT_IMPORT_ROOM } }
+        val finalChannels = if (customType == DeviceType.ROLLER_SHUTTER) {
+            emptyList()
+        } else {
+            customChannels.ifEmpty { imported.channels }
+        }
+        val mergedDevice = withContext(Dispatchers.IO) {
+            setSmartLifeToken(tokenInfo)
+            repository.saveSmartLifeToken(tokenInfo)
+
+            var result: DeviceConfig? = null
+            val snapshot = synchronized(deviceLock) {
+                val mutable = _devices.value.toMutableList()
+                val existingIdx = mutable.indexOfFirst { it.id == imported.id || it.deviceId == imported.id }
+                val existing = if (existingIdx >= 0) mutable[existingIdx] else null
+                val merged = mergeImportedDevice(
+                    existing = existing,
+                    id = imported.id,
+                    name = finalName,
+                    defaultRoom = finalRoom,
+                    category = imported.category,
+                    rawChannels = finalChannels,
+                    localKey = imported.localKey,
+                    lanIp = imported.lanIp
+                ).copy(
+                    room = finalRoom,
+                    type = customType,
+                    channels = finalChannels
+                )
+                if (existingIdx >= 0) {
+                    mutable[existingIdx] = merged
+                } else {
+                    mutable.add(merged)
+                }
+                result = merged
+                mutable.toList().also(::updateDevicesStateLocked)
+            }
+            persistMutex.withLock { repository.saveDevices(snapshot) }
+            result
+        }
+
+        mergedDevice?.let(::reattachController)
+        lanResolver.resolveMissingIps()
+        if (!_localOnlyMode.value) syncDeviceStrategies()
+    }
+
+    fun addPairedLocalDevice(
+        discovered: DiscoveredTuyaDevice,
+        customName: String,
+        customRoom: String,
+        type: DeviceType,
+        channels: List<ChannelConfig>
+    ) {
+        val gwId = discovered.gwId
+        val existing = deviceMap[gwId]
+            ?: _devices.value.find { it.deviceId == gwId && gwId.isNotBlank() }
+        val id = existing?.id ?: gwId.ifBlank { java.util.UUID.randomUUID().toString() }
+        val protocolVersion = if (discovered.version.isNotBlank()) {
+            TuyaProtocolVersion.fromCode(discovered.version)
+        } else {
+            existing?.protocolVersion ?: TuyaProtocolVersion.V3_3
+        }
+        val config = (existing ?: DeviceConfig(
+            id = id,
+            name = customName.trim().ifBlank { "Appareil Tuya" },
+            room = customRoom.trim().ifBlank { DEFAULT_IMPORT_ROOM },
+            type = type,
+            deviceId = gwId
+        )).copy(
+            name = customName.trim().ifBlank { existing?.name ?: "Appareil Tuya" },
+            room = customRoom.trim().ifBlank { existing?.room ?: DEFAULT_IMPORT_ROOM },
+            type = type,
+            ip = discovered.ip.ifBlank { existing?.ip ?: "" },
+            deviceId = gwId.ifBlank { existing?.deviceId ?: "" },
+            protocolVersion = protocolVersion,
+            channels = if (type == DeviceType.ROLLER_SHUTTER) emptyList() else channels
+        )
+        addOrUpdateDevice(config)
+    }
+
+    fun checkForUpdatesManual() = updateManager.checkForUpdate(force = true)
+
+    fun downloadUpdate(release: AppReleaseInfo) = updateManager.downloadUpdate(release)
+
+    fun installReadyUpdate() = updateManager.installReadyUpdate()
+
+    fun skipUpdateVersion(version: String) = updateManager.skipVersion(version)
+
+    fun dismissUpdate() = updateManager.dismiss()
+
+    fun openUpdateReleasePage(release: AppReleaseInfo): Boolean = updateManager.openReleasePage(release)
+
     fun setLocalOnlyMode(enabled: Boolean) {
         _localOnlyMode.value = enabled
         viewModelScope.launch(Dispatchers.IO) {
@@ -313,8 +449,7 @@ class MainViewModel(
     }
 
     fun clearCloudToken() {
-        smartLifeToken = null
-        _hasCloudToken.value = false
+        setSmartLifeToken(null)
         viewModelScope.launch(Dispatchers.IO) {
             repository.saveSmartLifeToken(null)
             reattachAllControllers()
@@ -354,6 +489,7 @@ class MainViewModel(
     fun close() {
         backgroundDisconnectJob?.cancel()
         lanResolver.stopScan()
+        updateManager.close()
         val syncToStop = phoneSync.takeForShutdown()
         observerJobs.values.forEach { it.cancel() }
         observerJobs.clear()
@@ -368,6 +504,12 @@ class MainViewModel(
             }
             platform.applyWifiLockState()
         }
+    }
+
+    private fun setSmartLifeToken(token: SmartLifeTokenInfo?) {
+        smartLifeToken = token
+        _smartLifeTokenFlow.value = token
+        _hasCloudToken.value = token != null
     }
 
     private fun updateDevicesStateLocked(updated: List<DeviceConfig>) {
@@ -402,7 +544,7 @@ class MainViewModel(
         val token = smartLifeToken ?: return
         viewModelScope.launch(Dispatchers.IO) {
             val activeToken = SmartLifeImporter.refreshTokenIfNeeded(token) { updated ->
-                smartLifeToken = updated
+                setSmartLifeToken(updated)
                 repository.saveSmartLifeToken(updated)
             }
             val toSync = _devices.value.filter { it.type == DeviceType.ROLLER_SHUTTER && !it.strategySynced }
@@ -437,7 +579,7 @@ class MainViewModel(
             scope = viewModelScope,
             tokenProvider = { smartLifeToken },
             onTokenUpdated = { updated ->
-                smartLifeToken = updated
+                setSmartLifeToken(updated)
                 viewModelScope.launch(Dispatchers.IO) { repository.saveSmartLifeToken(updated) }
             },
             onWrongIpOrKey = { lanResolver.healDevice(config.id) },
@@ -492,11 +634,18 @@ class MainViewModel(
         private const val PREWARM_RESUME_MS = 3_500L
         private const val PREWARM_DETAIL_MS = 4_000L
         private const val BACKGROUND_DISCONNECT_GRACE_MS = 1_500L
+        private const val UPDATE_STARTUP_DELAY_MS = 2_000L
+        private const val MAX_CHANNEL_NAME_LENGTH = 24
         private const val DEFAULT_IMPORT_ROOM = "Maison"
         private const val CMD_OPEN = "open"
         private const val CMD_CLOSE = "close"
         private const val CMD_STOP = "stop"
         private val NUMERIC_SHUTTER_CODES = setOf("1", "2", "3")
+        private val GENERIC_CHANNEL_NAME_REGEX =
+            Regex("^(principal|canal\\s*\\d+|prise\\s*\\d+|switch\\s*\\d+|channel\\s*\\d+)$", RegexOption.IGNORE_CASE)
+
+        internal fun isGenericChannelName(name: String): Boolean =
+            name.isBlank() || GENERIC_CHANNEL_NAME_REGEX.matches(name.trim())
 
         private fun Map<Int, Boolean>.withChannels(
             channels: List<ChannelConfig>,
@@ -518,7 +667,7 @@ class MainViewModel(
                 existing.shutterCloseValue != updated.shutterCloseValue ||
                 existing.shutterStopValue != updated.shutterStopValue
 
-        private fun mergeImportedDevice(
+        internal fun mergeImportedDevice(
             existing: DeviceConfig?,
             id: String,
             name: String,
@@ -529,7 +678,20 @@ class MainViewModel(
             lanIp: String
         ): DeviceConfig {
             val type = SmartLifeImporter.mapCategoryToDeviceType(category, rawChannels.map { it.dpId })
-            val channels = if (type == DeviceType.ROLLER_SHUTTER) emptyList() else rawChannels
+            val existingNamesByDp = existing?.channels?.associate { it.dpId to it.name }.orEmpty()
+            val channels = if (type == DeviceType.ROLLER_SHUTTER) {
+                emptyList()
+            } else {
+                rawChannels.map { ch ->
+                    val existingName = existingNamesByDp[ch.dpId]?.trim()
+                    val chosenName = when {
+                        !existingName.isNullOrBlank() && !isGenericChannelName(existingName) -> existingName
+                        !existingName.isNullOrBlank() && isGenericChannelName(ch.name) -> existingName
+                        else -> ch.name
+                    }
+                    if (chosenName == ch.name) ch else ch.copy(name = chosenName)
+                }
+            }
             val base = existing ?: DeviceConfig(
                 id = id,
                 name = name,

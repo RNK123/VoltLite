@@ -12,15 +12,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.voltlite.app.model.ChannelConfig
 import com.voltlite.app.model.DeviceConfig
+import com.voltlite.app.model.DeviceType
+import com.voltlite.app.model.DiscoveredTuyaDevice
 import com.voltlite.app.protocol.ImportedTuyaDeviceInfo
 import com.voltlite.app.protocol.SmartLifeImportedDevice
 import com.voltlite.app.protocol.SmartLifeTokenInfo
+import com.voltlite.app.ui.AddDevicePairTab
 import com.voltlite.app.ui.AddDeviceScreen
 import com.voltlite.app.ui.DeviceDetailScreen
 import com.voltlite.app.ui.HomeScreen
+import com.voltlite.app.ui.UpdateDialog
 import com.voltlite.app.ui.collectDeviceConfigAsState
 import com.voltlite.app.ui.collectDeviceStateAsState
+import com.voltlite.app.update.UpdateState
 import com.voltlite.app.viewmodel.MainViewModel
 
 private const val NAV_FADE_IN_MS = 100
@@ -74,6 +80,16 @@ private fun HomeRoute(
     val localOnlyMode by viewModel.localOnlyMode.collectAsState()
     val hasCloudToken by viewModel.hasCloudToken.collectAsState()
     val syncSession by viewModel.syncSession.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    val updateBannerText = when (val st = updateState) {
+        is UpdateState.Available -> "Mise à jour v${st.release.version}"
+        is UpdateState.Downloading -> "Mise à jour v${st.release.version}"
+        is UpdateState.Verifying -> "Mise à jour v${st.release.version}"
+        is UpdateState.ReadyToInstall -> "Installer v${st.release.version}"
+        else -> null
+    }
 
     HomeScreen(
         devices = devices,
@@ -85,6 +101,8 @@ private fun HomeRoute(
         onOpenDevice = onOpenDevice,
         onAddDevice = onAddDevice,
         onToggleChannel = viewModel::toggleChannel,
+        onToggleAllChannels = viewModel::toggleAllChannels,
+        onRenameChannel = viewModel::renameChannel,
         onControlShutter = viewModel::controlShutter,
         onTurnAllOff = viewModel::turnAllOff,
         onToggleLocalOnly = viewModel::setLocalOnlyMode,
@@ -93,8 +111,41 @@ private fun HomeRoute(
         syncSession = syncSession,
         onStartPhoneSync = viewModel::startPhoneSyncServer,
         onStopPhoneSync = viewModel::stopPhoneSyncServer,
-        onExportJson = viewModel::exportDevicesJson
+        onExportJson = viewModel::exportDevicesJson,
+        updateBannerText = updateBannerText,
+        onOpenUpdate = { showUpdateDialog = true },
+        onCheckForUpdates = {
+            showUpdateDialog = true
+            viewModel.checkForUpdatesManual()
+        },
+        appVersion = viewModel.appVersion
     )
+
+    if (showUpdateDialog) {
+        UpdateDialog(
+            state = updateState,
+            currentVersion = viewModel.appVersion,
+            onDownload = viewModel::downloadUpdate,
+            onInstall = viewModel::installReadyUpdate,
+            onSkipVersion = { version ->
+                viewModel.skipUpdateVersion(version)
+                showUpdateDialog = false
+            },
+            onOpenGitHub = { release -> viewModel.openUpdateReleasePage(release) },
+            onRetry = viewModel::checkForUpdatesManual,
+            onDismiss = {
+                val shouldReset = when (updateState) {
+                    is UpdateState.Available,
+                    is UpdateState.Downloading,
+                    is UpdateState.Verifying,
+                    is UpdateState.ReadyToInstall -> false
+                    else -> true
+                }
+                if (shouldReset) viewModel.dismissUpdate()
+                showUpdateDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -125,6 +176,7 @@ private fun DetailRoute(
     }
     val onToggleChannel = remember(viewModel, deviceId) { { dpId: Int -> viewModel.toggleChannel(deviceId, dpId) } }
     val onToggleAll = remember(viewModel, deviceId) { { on: Boolean -> viewModel.toggleAllChannels(deviceId, on) } }
+    val onRenameChannel = remember(viewModel, deviceId) { { dpId: Int, name: String -> viewModel.renameChannel(deviceId, dpId, name) } }
     val onSetCountdown = remember(viewModel, deviceId) { { sec: Int -> viewModel.setCountdown(deviceId, sec) } }
     val onControlShutter = remember(viewModel, deviceId) { { act: String -> viewModel.controlShutter(deviceId, act) } }
     val onSetShutterPosition = remember(viewModel, deviceId) { { pct: Int -> viewModel.setShutterPosition(deviceId, pct) } }
@@ -140,7 +192,8 @@ private fun DetailRoute(
         onToggleAll = onToggleAll,
         onSetCountdown = onSetCountdown,
         onControlShutter = onControlShutter,
-        onSetShutterPosition = onSetShutterPosition
+        onSetShutterPosition = onSetShutterPosition,
+        onRenameChannel = onRenameChannel
     )
 }
 
@@ -150,9 +203,14 @@ private fun AddEditRoute(
     deviceId: String?,
     onBack: () -> Unit
 ) {
+    val devices by viewModel.devices.collectAsState()
     val existing by collectDeviceConfigAsState(viewModel.devices, deviceId)
     val discoveredDevices by viewModel.discoveredDevices.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
+    val smartLifeToken by viewModel.smartLifeTokenFlow.collectAsState()
+    val existingDeviceIds = remember(devices) {
+        devices.map { it.deviceId }.filter { it.isNotBlank() }.toSet()
+    }
 
     val onStartScan = remember(viewModel) { { viewModel.startLanScan() } }
     val onImportSmartLife: suspend (SmartLifeTokenInfo, List<SmartLifeImportedDevice>) -> Unit =
@@ -174,6 +232,20 @@ private fun AddEditRoute(
             onBack()
         }
     }
+    val onPairedSmartLifeDevice: suspend (SmartLifeTokenInfo, SmartLifeImportedDevice, String, String, DeviceType, List<ChannelConfig>) -> Unit =
+        remember(viewModel, onBack) {
+            { tokenInfo, imported, customName, customRoom, customType, customChannels ->
+                viewModel.importPairedSmartLifeDevice(tokenInfo, imported, customName, customRoom, customType, customChannels)
+                onBack()
+            }
+        }
+    val onPairedLocalDevice: (DiscoveredTuyaDevice, String, String, DeviceType, List<ChannelConfig>) -> Unit =
+        remember(viewModel, onBack) {
+            { discovered, customName, customRoom, type, channels ->
+                viewModel.addPairedLocalDevice(discovered, customName, customRoom, type, channels)
+                onBack()
+            }
+        }
 
     AddDeviceScreen(
         existingDevice = existing,
@@ -184,6 +256,15 @@ private fun AddEditRoute(
         onImportSmartLifeDevices = onImportSmartLife,
         onImportTuyaCloudDevice = onImportTuyaCloud,
         onSave = onSave,
-        onBack = onBack
+        onBack = onBack,
+        pairTabContent = { onSwitchToImport ->
+            AddDevicePairTab(
+                smartLifeToken = smartLifeToken,
+                existingDeviceIds = existingDeviceIds,
+                onNeedSmartLifeLogin = onSwitchToImport,
+                onPairedSmartLifeDevice = onPairedSmartLifeDevice,
+                onPairedLocalDevice = onPairedLocalDevice
+            )
+        }
     )
 }
