@@ -11,7 +11,30 @@ Future<void> showRenameChannelDialog({
   required ChannelConfig channel,
   required void Function(String newName) onSave,
 }) async {
-  const suggestions = [
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => _RenameChannelDialog(
+      channel: channel,
+      onSave: onSave,
+    ),
+  );
+}
+
+class _RenameChannelDialog extends StatefulWidget {
+  const _RenameChannelDialog({
+    required this.channel,
+    required this.onSave,
+  });
+
+  final ChannelConfig channel;
+  final void Function(String newName) onSave;
+
+  @override
+  State<_RenameChannelDialog> createState() => _RenameChannelDialogState();
+}
+
+class _RenameChannelDialogState extends State<_RenameChannelDialog> {
+  static const _suggestions = [
     'TV',
     'PC',
     'Lampe',
@@ -21,103 +44,113 @@ Future<void> showRenameChannelDialog({
     'Console',
     'Audio',
   ];
-  final controller = TextEditingController(text: channel.name);
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) {
-        final trimmed = controller.text.trim();
-        final valid = trimmed.isNotEmpty;
-        void submit() {
-          if (!valid) return;
-          onSave(trimmed);
-          Navigator.of(ctx).pop();
-        }
 
-        return AlertDialog(
-          title: const Text(
-            'Renommer la prise',
-            style: TextStyle(color: VoltColors.textPrimary),
-          ),
-          content: SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.channel.name);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = _controller.text.trim();
+    final valid = trimmed.isNotEmpty;
+
+    void submit() {
+      if (!valid) return;
+      widget.onSave(trimmed);
+      Navigator.of(context).pop();
+    }
+
+    return AlertDialog(
+      title: const Text(
+        'Renommer la prise',
+        style: TextStyle(color: VoltColors.textPrimary),
+      ),
+      content: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Canal DP ${widget.channel.dpId}',
+                style: const TextStyle(
+                  color: VoltColors.textSecondary,
+                  fontSize: 12.5,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _controller,
+                autofocus: true,
+                maxLength: MainViewModel.maxChannelNameLength,
+                style: const TextStyle(color: VoltColors.textPrimary),
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => submit(),
+                decoration: InputDecoration(
+                  labelText: 'Nom de la prise',
+                  hintText: 'Ex : TV, Lampe, PC…',
+                  errorText: valid ? null : 'Nom requis',
+                  helperText: 'Appuyez sur Entrée pour valider',
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Suggestions rapides',
+                style: TextStyle(
+                  color: VoltColors.textSecondary,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
                 children: [
-                  Text(
-                    'Canal DP ${channel.dpId}',
-                    style: const TextStyle(
-                      color: VoltColors.textSecondary,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: controller,
-                    autofocus: true,
-                    maxLength: MainViewModel.maxChannelNameLength,
-                    style: const TextStyle(color: VoltColors.textPrimary),
-                    onChanged: (_) => setState(() {}),
-                    onSubmitted: (_) => submit(),
-                    decoration: InputDecoration(
-                      labelText: 'Nom de la prise',
-                      hintText: 'Ex : TV, Lampe, PC…',
-                      errorText: valid ? null : 'Nom requis',
-                      helperText: 'Appuyez sur Entrée pour valider',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Suggestions rapides',
-                    style: TextStyle(
-                      color: VoltColors.textSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final s in suggestions)
-                        ActionChip(
-                          label: Text(
-                            s,
-                            style: const TextStyle(
-                              color: VoltColors.textPrimary,
-                              fontSize: 12,
-                            ),
-                          ),
-                          backgroundColor: VoltColors.surfaceElevated,
-                          side: const BorderSide(color: VoltColors.border),
-                          onPressed: () {
-                            controller.text = s;
-                            setState(() {});
-                          },
+                  for (final s in _suggestions)
+                    ActionChip(
+                      label: Text(
+                        s,
+                        style: const TextStyle(
+                          color: VoltColors.textPrimary,
+                          fontSize: 12,
                         ),
-                    ],
-                  ),
+                      ),
+                      backgroundColor: VoltColors.surfaceElevated,
+                      side: const BorderSide(color: VoltColors.border),
+                      onPressed: () {
+                        _controller.text = s;
+                        setState(() {});
+                      },
+                    ),
                 ],
               ),
-            ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Annuler'),
-            ),
-            FilledButton(
-              onPressed: valid ? submit : null,
-              child: const Text('Enregistrer'),
-            ),
-          ],
-        );
-      },
-    ),
-  );
-  controller.dispose();
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: valid ? submit : null,
+          child: const Text('Enregistrer'),
+        ),
+      ],
+    );
+  }
 }
 
 Future<void> showPrivacyDialog({
