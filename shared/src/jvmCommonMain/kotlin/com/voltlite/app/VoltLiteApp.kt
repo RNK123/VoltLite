@@ -112,7 +112,6 @@ private fun HomeRoute(
         onToggleAllChannels = viewModel::toggleAllChannels,
         onRenameChannel = viewModel::renameChannel,
         onControlShutter = viewModel::controlShutter,
-        onTurnAllOff = viewModel::turnAllOff,
         onToggleLocalOnly = viewModel::setLocalOnlyMode,
         onClearCloudToken = viewModel::clearCloudToken,
         onRescanLan = viewModel::rescanAndHealAllLanIps,

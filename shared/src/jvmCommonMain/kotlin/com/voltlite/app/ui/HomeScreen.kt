@@ -43,10 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,7 +67,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlin.math.roundToInt
 
 private const val ALL_ROOMS_KEY = "__all__"
 
@@ -82,14 +79,11 @@ private val IdleSyncClientFlow: StateFlow<PhoneSyncClientState> = MutableStateFl
 @Immutable
 private data class HomeHeaderMetrics(
     val activeDevicesCount: Int = 0,
-    val totalWattsTenths: Int = 0,
     val avgLatencyMs: Int? = null,
     val hasLan: Boolean = false,
     val hasCloud: Boolean = false,
     val allOffline: Boolean = false
-) {
-    val totalWatts: Double get() = totalWattsTenths / 10.0
-}
+)
 
 private fun computeHeaderMetrics(
     deviceIds: List<String>,
@@ -97,7 +91,6 @@ private fun computeHeaderMetrics(
 ): HomeHeaderMetrics {
     if (deviceIds.isEmpty()) return HomeHeaderMetrics()
     var activeCount = 0
-    var wattsSum = 0.0
     var latSum = 0
     var latCount = 0
     var hasLan = false
@@ -111,9 +104,6 @@ private fun computeHeaderMetrics(
         }
         if (st.isAnyOn) {
             activeCount++
-            if (st.power.watts > 0.0) {
-                wattsSum += st.power.watts
-            }
         }
         when (st.connectionState) {
             ConnectionState.CONNECTED -> {
@@ -132,7 +122,6 @@ private fun computeHeaderMetrics(
     }
     return HomeHeaderMetrics(
         activeDevicesCount = activeCount,
-        totalWattsTenths = (wattsSum * 10.0).toInt(),
         avgLatencyMs = if (latCount > 0) latSum / latCount else null,
         hasLan = hasLan,
         hasCloud = hasCloud,
@@ -181,7 +170,6 @@ fun HomeScreen(
     onAddDevice: () -> Unit,
     onToggleChannel: (String, Int) -> Unit,
     onControlShutter: (String, String) -> Unit,
-    onTurnAllOff: () -> Unit,
     onToggleLocalOnly: (Boolean) -> Unit,
     onClearCloudToken: () -> Unit,
     onRescanLan: () -> Unit,
@@ -238,7 +226,6 @@ fun HomeScreen(
             syncSessionFlow = syncSessionFlow,
             updateBannerText = updateBannerText,
             appVersion = appVersion,
-            onTurnAllOff = onTurnAllOff,
             onRescanLan = onRescanLan,
             onOpenSync = openSyncDialog,
             onOpenPrivacy = openPrivacyDialog,
@@ -411,7 +398,6 @@ private fun HomeTopSection(
     syncSessionFlow: StateFlow<PhoneSyncSession?>,
     updateBannerText: String?,
     appVersion: String,
-    onTurnAllOff: () -> Unit,
     onRescanLan: () -> Unit,
     onOpenSync: () -> Unit,
     onOpenPrivacy: () -> Unit,
@@ -419,7 +405,6 @@ private fun HomeTopSection(
     onCheckForUpdates: () -> Unit,
     onAddDevice: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
     val isSyncActiveFlow = remember(syncSessionFlow) {
         syncSessionFlow.map { it != null }.distinctUntilChanged()
@@ -443,16 +428,12 @@ private fun HomeTopSection(
         else -> VoltColors.TextSecondary
     }
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
@@ -617,121 +598,6 @@ private fun HomeTopSection(
                             onClick = {}
                         )
                     }
-                }
-            }
-        }
-
-        if (deviceIds.isNotEmpty()) {
-            HomeDashboardBar(
-                activeDevicesCount = metrics.activeDevicesCount,
-                totalDevicesCount = deviceIds.size,
-                totalWatts = metrics.totalWatts,
-                onTurnAllOff = remember(haptic, onTurnAllOff) {
-                    {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onTurnAllOff()
-                    }
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun HomeDashboardBar(
-    activeDevicesCount: Int,
-    totalDevicesCount: Int,
-    totalWatts: Double,
-    onTurnAllOff: () -> Unit
-) {
-    Surface(
-        shape = VoltShapes.Card16,
-        color = VoltColors.Surface,
-        border = if (activeDevicesCount > 0) VoltBorders.Amber35 else VoltBorders.Default,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (activeDevicesCount > 0) VoltColors.AccentEmerald else VoltColors.TextSecondary40)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = if (activeDevicesCount > 0) {
-                    val plural = if (activeDevicesCount > 1) "s" else ""
-                    "$activeDevicesCount/$totalDevicesCount actif$plural"
-                } else {
-                    "Tout est éteint"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                fontSize = 12.5.sp,
-                color = if (activeDevicesCount > 0) VoltColors.TextPrimary else VoltColors.TextSecondary
-            )
-
-            if (totalWatts >= 0.5) {
-                Spacer(Modifier.width(10.dp))
-                Surface(
-                    shape = VoltShapes.Pill,
-                    color = VoltColors.Amber14,
-                    border = VoltBorders.Amber28
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = VoltIcons.Bolt,
-                            contentDescription = null,
-                            tint = VoltColors.AccentAmber,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = "${totalWatts.roundToInt()} W",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = VoltColors.AccentAmber
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            if (activeDevicesCount > 0) {
-                Surface(
-                    onClick = onTurnAllOff,
-                    shape = VoltShapes.Pill,
-                    color = VoltColors.Coral14,
-                    border = VoltBorders.Coral28
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = VoltIcons.PowerSettingsNew,
-                            contentDescription = null,
-                            tint = VoltColors.AccentCoral,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Tout éteindre",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = VoltColors.TextPrimary
-                        )
-                    }
-                }
             }
         }
     }
