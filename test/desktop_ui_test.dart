@@ -209,6 +209,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(vm.deviceStateNotifier('strip-1').value.channelStates[1], isTrue);
 
+      // No inline rename button on home screen; long-press opens rename dialog
+      expect(find.byIcon(Icons.edit_rounded), findsNothing);
+      await tester.longPress(find.text('PC'));
+      await tester.pumpAndSettle();
+      expect(find.text('Renommer la prise'), findsOneWidget);
+      await tester.tap(find.text('Annuler'));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.text('Ouvrir'));
       await tester.pumpAndSettle();
       expect(

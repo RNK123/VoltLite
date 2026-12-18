@@ -138,7 +138,7 @@ class _OutletGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     if (channels.isEmpty) return const SizedBox.shrink();
     final cols = channels.length == 3 || channels.length >= 5 ? 3 : 2;
-    const gap = 9.0;
+    const gap = 10.0;
     final rows = <Widget>[];
     for (var i = 0; i < channels.length; i += cols) {
       final slice = channels.sublist(
@@ -238,123 +238,95 @@ class _DesktopOutletTileState extends State<_DesktopOutletTile> {
   @override
   Widget build(BuildContext context) {
     final on = widget.isOn;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onSecondaryTapDown: (d) => _showOutletMenu(context, d.globalPosition),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 130),
-          decoration: BoxDecoration(
-            color: on
-                ? (_hovered ? VoltColors.amber18 : VoltColors.amber12)
-                : (_hovered
-                    ? VoltColors.surfaceCardHover
-                    : VoltColors.surfaceMuted),
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(
+    return Tooltip(
+      message: 'Appui long pour renommer',
+      waitDuration: const Duration(milliseconds: 900),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onSecondaryTapDown: (d) => _showOutletMenu(context, d.globalPosition),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 130),
+            constraints: const BoxConstraints(minHeight: 52),
+            decoration: BoxDecoration(
               color: on
-                  ? VoltColors.amber50
-                  : (_hovered ? VoltColors.borderStrong : VoltColors.border),
+                  ? (_hovered ? VoltColors.amber18 : VoltColors.amber12)
+                  : (_hovered
+                      ? VoltColors.surfaceCardHover
+                      : VoltColors.surfaceMuted),
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(
+                color: on
+                    ? VoltColors.amber50
+                    : (_hovered ? VoltColors.borderStrong : VoltColors.border),
+              ),
             ),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(11),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: widget.onTap,
-              hoverColor: Colors.transparent,
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 7.5,
-                      height: 7.5,
-                      decoration: BoxDecoration(
-                        color: on
-                            ? VoltColors.accentAmber
-                            : VoltColors.textSecondary,
-                        shape: BoxShape.circle,
-                        boxShadow: on
-                            ? const [
-                                BoxShadow(
-                                  color: VoltColors.amber50,
-                                  blurRadius: 6,
-                                ),
-                              ]
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        widget.channel.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(13),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: widget.onTap,
+                onLongPress: () {
+                  HapticFeedback.mediumImpact();
+                  widget.onRename();
+                },
+                hoverColor: Colors.transparent,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
                           color: on
-                              ? VoltColors.textPrimary
+                              ? VoltColors.accentAmber
                               : VoltColors.textSecondary,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                          shape: BoxShape.circle,
+                          boxShadow: on
+                              ? const [
+                                  BoxShadow(
+                                    color: VoltColors.amber50,
+                                    blurRadius: 6,
+                                  ),
+                                ]
+                              : null,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    SizedBox(
-                      width: 26,
-                      height: 20,
-                      child: Stack(
-                        alignment: Alignment.centerRight,
-                        children: [
-                          IgnorePointer(
-                            child: AnimatedOpacity(
-                              opacity: _hovered ? 0.0 : 1.0,
-                              duration: const Duration(milliseconds: 110),
-                              child: Text(
-                                on ? 'ON' : 'OFF',
-                                style: TextStyle(
-                                  color: on
-                                      ? VoltColors.accentAmber
-                                      : VoltColors.textSecondary,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.4,
-                                ),
-                              ),
-                            ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          widget.channel.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: on
+                                ? VoltColors.textPrimary
+                                : VoltColors.textSecondary,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
                           ),
-                          IgnorePointer(
-                            ignoring: !_hovered,
-                            child: AnimatedOpacity(
-                              opacity: _hovered ? 1.0 : 0.0,
-                              duration: const Duration(milliseconds: 110),
-                              child: Tooltip(
-                                message: 'Renommer',
-                                child: InkWell(
-                                  onTap: widget.onRename,
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: const Padding(
-                                    padding: EdgeInsets.all(3),
-                                    child: Icon(
-                                      Icons.edit_rounded,
-                                      size: 13.5,
-                                      color: VoltColors.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Text(
+                        on ? 'ON' : 'OFF',
+                        style: TextStyle(
+                          color: on
+                              ? VoltColors.accentAmber
+                              : VoltColors.textSecondary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -502,10 +474,10 @@ class _DesktopShutterCardState extends State<_DesktopShutterCard> {
               ] else
                 const SizedBox(height: 14),
               Container(
-                padding: const EdgeInsets.all(4),
+                padding: const EdgeInsets.all(5),
                 decoration: BoxDecoration(
                   color: VoltColors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(13),
                   border: Border.all(color: VoltColors.border),
                 ),
                 child: Row(
@@ -577,35 +549,36 @@ class _CardShutterBtnState extends State<_CardShutterBtn> {
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 110),
+        constraints: const BoxConstraints(minHeight: 46),
         decoration: BoxDecoration(
           color: widget.active
               ? VoltColors.cyan18
               : (_hovered ? VoltColors.surfaceElevated : Colors.transparent),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: widget.active ? VoltColors.cyan40 : Colors.transparent,
           ),
         ),
         child: Material(
           color: Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: widget.onTap,
             hoverColor: Colors.transparent,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
                     widget.icon,
-                    size: 16,
+                    size: 20,
                     color: widget.active
                         ? VoltColors.accentCyan
                         : VoltColors.textPrimary,
                   ),
-                  const SizedBox(width: 3),
+                  const SizedBox(width: 5),
                   Flexible(
                     child: Text(
                       widget.label,
@@ -615,7 +588,7 @@ class _CardShutterBtnState extends State<_CardShutterBtn> {
                         color: widget.active
                             ? VoltColors.accentCyan
                             : VoltColors.textPrimary,
-                        fontSize: 12,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w600,
                       ),
                     ),

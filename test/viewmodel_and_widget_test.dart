@@ -198,6 +198,46 @@ void main() {
       expect(find.text('Mises à jour'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('mobile home hides inline rename icon and renames on long press',
+        (tester) async {
+      final platform = _FakeVoltPlatform();
+      final vm = MainViewModel(platform, autoCheckUpdate: false);
+      addTearDown(vm.dispose);
+
+      vm.addOrUpdateDevice(
+        const DeviceConfig(
+          id: 'strip-home',
+          name: 'Multiprise',
+          room: 'Bureau',
+          type: DeviceType.powerStrip,
+          ip: '192.168.1.40',
+          deviceId: 'dev-strip-home',
+          channels: [
+            ChannelConfig(dpId: 1, name: 'PC'),
+            ChannelConfig(dpId: 2, name: 'Écran'),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: HomeScreen(
+            viewModel: vm,
+            onOpenDevice: (_) {},
+            onAddDevice: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.edit_rounded), findsNothing);
+      await tester.longPress(find.text('PC'));
+      await tester.pumpAndSettle();
+      expect(find.text('Renommer la prise'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('VoltTheme & Core regression tests', () {

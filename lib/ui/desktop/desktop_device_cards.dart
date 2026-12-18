@@ -452,8 +452,8 @@ class _CirclePowerButtonState extends State<_CirclePowerButton> {
         onExit: (_) => setState(() => _hovered = false),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          width: 38,
-          height: 38,
+          width: 48,
+          height: 48,
           decoration: BoxDecoration(
             color: on
                 ? VoltColors.accentAmber
@@ -485,7 +485,7 @@ class _CirclePowerButtonState extends State<_CirclePowerButton> {
               customBorder: const CircleBorder(),
               child: Icon(
                 Icons.power_settings_new_rounded,
-                size: 19,
+                size: 24,
                 color: on ? VoltColors.background : VoltColors.textPrimary,
               ),
             ),

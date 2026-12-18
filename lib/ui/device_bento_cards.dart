@@ -171,8 +171,8 @@ class _CompactDeviceBentoCard extends StatelessWidget {
                 customBorder: const CircleBorder(),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
-                  width: 42,
-                  height: 42,
+                  width: 50,
+                  height: 50,
                   decoration: BoxDecoration(
                     color: isOn ? VoltColors.accentAmber : VoltColors.background,
                     shape: BoxShape.circle,
@@ -182,7 +182,7 @@ class _CompactDeviceBentoCard extends StatelessWidget {
                   ),
                   child: Icon(
                     Icons.power_settings_new_rounded,
-                    size: 20,
+                    size: 24,
                     color: isOn ? VoltColors.background : VoltColors.textSecondary,
                   ),
                 ),
@@ -323,8 +323,8 @@ class _PowerStripBentoCard extends StatelessWidget {
                     customBorder: const CircleBorder(),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 160),
-                      width: 40,
-                      height: 40,
+                      width: 48,
+                      height: 48,
                       decoration: BoxDecoration(
                         color:
                             isAnyOn ? VoltColors.accentAmber : VoltColors.background,
@@ -335,7 +335,7 @@ class _PowerStripBentoCard extends StatelessWidget {
                       ),
                       child: Icon(
                         Icons.power_settings_new_rounded,
-                        size: 20,
+                        size: 24,
                         color: isAnyOn
                             ? VoltColors.background
                             : VoltColors.textSecondary,
@@ -346,10 +346,10 @@ class _PowerStripBentoCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 10,
+            runSpacing: 10,
             children: [
               for (final ch in config.channels)
                 _OutletChip(
@@ -383,15 +383,16 @@ class _OutletChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: isOn ? VoltColors.amber16 : VoltColors.background,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: onTap,
         onLongPress: onRename,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          constraints: const BoxConstraints(minHeight: 46),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: isOn ? VoltColors.amber50 : VoltColors.border,
             ),
@@ -400,35 +401,22 @@ class _OutletChip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 8,
-                height: 8,
+                width: 9.5,
+                height: 9.5,
                 decoration: BoxDecoration(
                   color:
                       isOn ? VoltColors.accentAmber : VoltColors.textSecondary,
                   shape: BoxShape.circle,
                 ),
               ),
-              const SizedBox(width: 7),
+              const SizedBox(width: 9),
               Text(
                 channel.name,
                 style: TextStyle(
                   color:
                       isOn ? VoltColors.textPrimary : VoltColors.textSecondary,
-                  fontSize: 12.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 4),
-              InkWell(
-                onTap: onRename,
-                borderRadius: BorderRadius.circular(8),
-                child: Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: const Icon(
-                    Icons.edit_rounded,
-                    size: 13,
-                    color: VoltColors.textSecondary,
-                  ),
                 ),
               ),
             ],
@@ -585,11 +573,12 @@ class _ShutterActionButton extends StatelessWidget {
         side: BorderSide(
           color: active ? VoltColors.accentCyan : VoltColors.border,
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      icon: Icon(icon, size: 18),
-      label: Text(label, style: const TextStyle(fontSize: 12.5)),
+      icon: Icon(icon, size: 21),
+      label: Text(label, style: const TextStyle(fontSize: 14)),
     );
   }
 }
