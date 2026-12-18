@@ -1,20 +1,32 @@
-# Gradle / Kotlin / Android
+# Flutter & Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
 build/
-*/build/
-.gradle/
-.kotlin/
-local.properties
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Android build artifacts & secrets
+android/.gradle/
+android/local.properties
+android/app/build/
+android/captures/
+android/gradlew.bat
+android/*.iml
 *.apk
 *.aab
-*.jks
 *.keystore
+*.jks
 
-# Desktop packaging
-desktopApp/packaging/pkg/
-desktopApp/packaging/src/
+# Linux packaging outputs
+*.tar.gz
 *.pkg.tar.zst
 
-# General / local
-dist/
+# IDE & local notes
+.idea/
+.vscode/
+*.iml
 GEMINI.md
 HANDOFF.md
+local.properties

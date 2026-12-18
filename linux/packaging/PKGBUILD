@@ -1,0 +1,20 @@
+# Maintainer: Eren <https://github.com/RNK123/VoltLite>
+pkgname=voltlite
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Contrôle domotique Tuya / Smart Life ultra-rapide en Wi-Fi local (natif Flutter Linux)"
+arch=('x86_64')
+url="https://github.com/RNK123/VoltLite"
+license=('MIT')
+depends=('gtk3' 'libepoxy' 'fontconfig')
+source=("VoltLite-${pkgver}-linux-x86_64.tar.gz::https://github.com/RNK123/VoltLite/releases/download/v${pkgver}/VoltLite-${pkgver}-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+    cd "${srcdir}/VoltLite-${pkgver}-linux-x86_64"
+    install -dm755 "${pkgdir}/usr/lib/voltlite"
+    cp -a usr/lib/voltlite/. "${pkgdir}/usr/lib/voltlite/"
+    install -Dm755 "usr/bin/voltlite" "${pkgdir}/usr/bin/voltlite"
+    install -Dm644 "usr/share/applications/voltlite.desktop" "${pkgdir}/usr/share/applications/voltlite.desktop"
+    install -Dm644 "usr/share/icons/hicolor/scalable/apps/voltlite.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/voltlite.svg"
+}

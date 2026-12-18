@@ -1,0 +1,525 @@
+import 'package:flutter/material.dart' hide ConnectionState;
+
+import '../model/device_models.dart';
+import '../update/app_update_manager.dart';
+import '../viewmodel/main_viewmodel.dart';
+import 'device_bento_cards.dart';
+import 'home_dialogs.dart';
+import 'theme/volt_theme.dart';
+import 'update_dialog.dart';
+
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({
+    super.key,
+    required this.viewModel,
+    required this.onOpenDevice,
+    required this.onAddDevice,
+  });
+
+  final MainViewModel viewModel;
+  final void Function(String deviceId) onOpenDevice;
+  final VoidCallback onAddDevice;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: VoltColors.background,
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: viewModel,
+          builder: (context, _) {
+            final devices = viewModel.devices;
+            final selectedRoom = viewModel.selectedRoom;
+            final rooms = <String>[];
+            for (final d in devices) {
+              if (d.room.trim().isNotEmpty && !rooms.contains(d.room)) {
+                rooms.add(d.room);
+              }
+            }
+            final filteredDevices = selectedRoom == null
+                ? devices
+                : devices.where((d) => d.room == selectedRoom).toList();
+
+            return Column(
+              children: [
+                _HomeTopBar(
+                  viewModel: viewModel,
+                  onAddDevice: onAddDevice,
+                ),
+                if (devices.isEmpty)
+                  Expanded(
+                    child: _EmptyDevicesState(
+                      onAddDevice: onAddDevice,
+                      onOpenSync: () => showSyncDialog(
+                        context: context,
+                        viewModel: viewModel,
+                      ),
+                    ),
+                  )
+                else ...[
+                  if (rooms.length > 1)
+                    _RoomFilterRow(
+                      rooms: rooms,
+                      selectedRoom: selectedRoom,
+                      onSelectRoom: viewModel.selectRoom,
+                    ),
+                  Expanded(
+                    child: _ResponsiveBentoGrid(
+                      devices: filteredDevices,
+                      viewModel: viewModel,
+                      onOpenDevice: onOpenDevice,
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeTopBar extends StatelessWidget {
+  const _HomeTopBar({
+    required this.viewModel,
+    required this.onAddDevice,
+  });
+
+  final MainViewModel viewModel;
+  final VoidCallback onAddDevice;
+
+  static String? _updateBannerText(UpdateState state) {
+    return switch (state) {
+      UpdateAvailable(:final release) => 'Mise à jour v${release.version}',
+      UpdateDownloading(:final release) => 'Mise à jour v${release.version}',
+      UpdateVerifying(:final release) => 'Mise à jour v${release.version}',
+      UpdateReadyToInstall(:final release) => 'Installer v${release.version}',
+      _ => null,
+    };
+  }
+
+  static String _formatSubtitle(
+    List<DeviceConfig> devices,
+    Map<String, DeviceRuntimeState> states,
+    bool localOnlyMode,
+  ) {
+    if (devices.isEmpty) return 'Aucun appareil • Prêt';
+    var activeCount = 0;
+    var latSum = 0;
+    var latCount = 0;
+    var hasLan = false;
+    var hasCloud = false;
+    var allOffline = true;
+
+    for (final d in devices) {
+      final st = states[d.id];
+      if (st == null) {
+        allOffline = false;
+        continue;
+      }
+      if (st.isAnyOn) activeCount++;
+      switch (st.connectionState) {
+        case ConnectionState.connected:
+          hasLan = true;
+          allOffline = false;
+          if (st.latencyMs != null) {
+            latSum += st.latencyMs!;
+            latCount++;
+          }
+        case ConnectionState.cloud:
+          hasCloud = true;
+          allOffline = false;
+          if (st.latencyMs != null) {
+            latSum += st.latencyMs!;
+            latCount++;
+          }
+        case ConnectionState.connecting:
+          allOffline = false;
+        case ConnectionState.offline:
+          break;
+      }
+    }
+
+    final avgMs = latCount > 0 ? latSum ~/ latCount : null;
+    if (activeCount > 0) {
+      final latSuffix = avgMs != null ? ' $avgMs ms' : '';
+      final net = hasLan
+          ? 'LAN$latSuffix'
+          : (hasCloud ? 'Cloud$latSuffix' : 'Connexion…');
+      final plural = activeCount > 1 ? 's' : '';
+      return '$activeCount actif$plural • $net';
+    }
+    final bulletMs = avgMs != null ? ' • $avgMs ms' : '';
+    if (localOnlyMode && hasLan) return '100 % Local$bulletMs';
+    if (localOnlyMode && allOffline) return '100 % Local • Hors ligne';
+    if (localOnlyMode) return '100 % Local • Connexion…';
+    if (hasLan) return 'LAN$bulletMs';
+    if (hasCloud) return 'Cloud$bulletMs';
+    if (allOffline) return 'Hors ligne';
+    return 'Connexion…';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [VoltColors.amber28, VoltColors.surfaceElevated],
+              ),
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: VoltColors.amber35),
+            ),
+            child: const Icon(
+              Icons.bolt_rounded,
+              color: VoltColors.accentAmber,
+              size: 24,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'VoltLite',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                ValueListenableBuilder<Map<String, DeviceRuntimeState>>(
+                  valueListenable: viewModel.runtimeStates,
+                  builder: (_, states, __) => Text(
+                    _formatSubtitle(
+                      viewModel.devices,
+                      states,
+                      viewModel.localOnlyMode,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodyMedium
+                        ?.copyWith(fontSize: 12.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ValueListenableBuilder<UpdateState>(
+            valueListenable: viewModel.updateState,
+            builder: (_, upState, __) {
+              final banner = _updateBannerText(upState);
+              if (banner == null) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ActionChip(
+                  avatar: const Icon(
+                    Icons.system_update_alt_rounded,
+                    size: 16,
+                    color: VoltColors.accentAmber,
+                  ),
+                  label: Text(
+                    banner,
+                    style: const TextStyle(
+                      color: VoltColors.accentAmber,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  backgroundColor: VoltColors.amber14,
+                  side: const BorderSide(color: VoltColors.amber35),
+                  onPressed: () =>
+                      showUpdateDialog(context: context, viewModel: viewModel),
+                ),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: 'Ajouter un appareil',
+            style: IconButton.styleFrom(
+              backgroundColor: VoltColors.accentAmber,
+              foregroundColor: VoltColors.background,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: onAddDevice,
+            icon: const Icon(Icons.add_rounded, size: 22),
+          ),
+          const SizedBox(width: 6),
+          PopupMenuButton<String>(
+            tooltip: 'Outils et options',
+            icon: const Icon(Icons.more_vert_rounded),
+            style: IconButton.styleFrom(
+              backgroundColor: VoltColors.surface,
+              foregroundColor: VoltColors.textPrimary,
+              side: const BorderSide(color: VoltColors.border),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onSelected: (value) {
+              switch (value) {
+                case 'rescan':
+                  viewModel.rescanAndHealAllLanIps();
+                case 'privacy':
+                  showPrivacyDialog(context: context, viewModel: viewModel);
+                case 'sync':
+                  showSyncDialog(context: context, viewModel: viewModel);
+                case 'update':
+                  viewModel.checkForUpdatesManual();
+                  showUpdateDialog(context: context, viewModel: viewModel);
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'rescan',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.radar_rounded, size: 19),
+                  title: Text('Rescan LAN'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'privacy',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    viewModel.localOnlyMode
+                        ? Icons.shield_rounded
+                        : Icons.cloud_outlined,
+                    size: 19,
+                    color: viewModel.localOnlyMode
+                        ? VoltColors.accentEmerald
+                        : VoltColors.accentCyan,
+                  ),
+                  title: Text(
+                    viewModel.localOnlyMode
+                        ? 'Mode 100 % Local (Actif)'
+                        : 'Mode Local / Cloud',
+                  ),
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'sync',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.sync_rounded, size: 19),
+                  title: Text('Synchro Téléphone'),
+                ),
+              ),
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'update',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.system_update_alt_rounded, size: 19),
+                  title: const Text('Vérifier les mises à jour'),
+                  subtitle: Text(
+                    'Version ${viewModel.appVersion}',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoomFilterRow extends StatelessWidget {
+  const _RoomFilterRow({
+    required this.rooms,
+    required this.selectedRoom,
+    required this.onSelectRoom,
+  });
+
+  final List<String> rooms;
+  final String? selectedRoom;
+  final void Function(String?) onSelectRoom;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: const Text('Tous'),
+              selected: selectedRoom == null,
+              onSelected: (_) => onSelectRoom(null),
+              selectedColor: VoltColors.amber18,
+              backgroundColor: VoltColors.surface,
+              side: BorderSide(
+                color: selectedRoom == null
+                    ? VoltColors.amber50
+                    : VoltColors.border,
+              ),
+            ),
+          ),
+          for (final room in rooms)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                label: Text(room),
+                selected: selectedRoom == room,
+                onSelected: (_) => onSelectRoom(room),
+                selectedColor: VoltColors.amber18,
+                backgroundColor: VoltColors.surface,
+                side: BorderSide(
+                  color: selectedRoom == room
+                      ? VoltColors.amber50
+                      : VoltColors.border,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ResponsiveBentoGrid extends StatelessWidget {
+  const _ResponsiveBentoGrid({
+    required this.devices,
+    required this.viewModel,
+    required this.onOpenDevice,
+  });
+
+  final List<DeviceConfig> devices;
+  final MainViewModel viewModel;
+  final void Function(String deviceId) onOpenDevice;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth - 40;
+        final cols = width < 640 ? 2 : (width <= 1020 ? 3 : 4);
+        const gap = 12.0;
+        final colWidth = (width - gap * (cols - 1)) / cols;
+        final wideWidth = cols >= 2 ? (colWidth * 2 + gap) : width;
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
+          child: Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final dev in devices)
+                SizedBox(
+                  width: isWideBentoDevice(dev) ? wideWidth : colWidth,
+                  child: DeviceBentoSlot(
+                    key: ValueKey(dev.id),
+                    device: dev,
+                    stateListenable: viewModel.deviceStateNotifier(dev.id),
+                    onOpenDevice: onOpenDevice,
+                    onToggleChannel: viewModel.toggleChannel,
+                    onToggleAllChannels: viewModel.toggleAllChannels,
+                    onControlShutter: viewModel.controlShutter,
+                    onRequestRenameChannel: (deviceId, ch) =>
+                        showRenameChannelDialog(
+                      context: context,
+                      channel: ch,
+                      onSave: (name) =>
+                          viewModel.renameChannel(deviceId, ch.dpId, name),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _EmptyDevicesState extends StatelessWidget {
+  const _EmptyDevicesState({
+    required this.onAddDevice,
+    required this.onOpenSync,
+  });
+
+  final VoidCallback onAddDevice;
+  final VoidCallback onOpenSync;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  color: VoltColors.amber14,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: VoltColors.amber35),
+                ),
+                child: const Icon(
+                  Icons.bolt_rounded,
+                  color: VoltColors.accentAmber,
+                  size: 36,
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Aucun appareil configuré',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: VoltColors.textPrimary,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Appairez un nouvel appareil ou importez vos équipements Tuya / Smart Life pour un contrôle local instantané.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: VoltColors.textSecondary,
+                  fontSize: 14,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 22),
+              FilledButton.icon(
+                onPressed: onAddDevice,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Ajouter / Appairer un appareil'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: onOpenSync,
+                icon: const Icon(Icons.sync_rounded, size: 18),
+                label: const Text('Synchroniser depuis le téléphone'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

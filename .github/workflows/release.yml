@@ -1,4 +1,4 @@
-name: Release VoltLite (Android & Linux Desktop)
+name: Release VoltLite (Android & Linux Native)
 
 on:
   push:
@@ -73,7 +73,7 @@ jobs:
                 echo "Skipping release: commit message requests skip."
                 SHOULD_RELEASE="false"
               elif [[ -n "$(git tag --points-at HEAD 'v*')" ]]; then
-                echo "Skipping release: HEAD already tagged ($(git tag --points-at HEAD 'v*' | tr '\n' ' '))."
+                echo "Skipping release: HEAD already tagged."
                 SHOULD_RELEASE="false"
               fi
             fi
@@ -81,7 +81,7 @@ jobs:
             LAST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1 || true)"
 
             if [[ "$SHOULD_RELEASE" == "true" && "${{ github.event_name }}" == "push" && -n "$LAST_TAG" ]]; then
-              CHANGED="$(git diff --name-only "${LAST_TAG}..HEAD" -- shared/ androidApp/ desktopApp/ build.gradle.kts settings.gradle.kts gradle.properties gradle/ .github/workflows/release.yml || true)"
+              CHANGED="$(git diff --name-only "${LAST_TAG}..HEAD" -- lib/ android/ linux/ pubspec.yaml pubspec.lock .github/workflows/release.yml || true)"
               if [[ -z "$CHANGED" ]]; then
                 echo "Skipping release: no app/build changes since ${LAST_TAG}."
                 SHOULD_RELEASE="false"
@@ -90,12 +90,12 @@ jobs:
 
             if [[ "$SHOULD_RELEASE" == "true" ]]; then
               if [[ -z "$LAST_TAG" ]]; then
-                RAW_VER="1.0.0"
+                RAW_VER="2.0.0"
               else
                 BASE_LAST="${LAST_TAG#v}"
                 BASE_LAST="${BASE_LAST%%-*}"
                 IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_LAST"
-                MAJOR="${MAJOR:-1}"
+                MAJOR="${MAJOR:-2}"
                 MINOR="${MINOR:-0}"
                 PATCH="${PATCH:-0}"
 
@@ -130,7 +130,7 @@ jobs:
           if [[ "$SHOULD_RELEASE" == "true" ]]; then
             BASE_VER="${RAW_VER%%-*}"
             IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
-            MAJOR="${MAJOR:-1}"
+            MAJOR="${MAJOR:-2}"
             MINOR="${MINOR:-0}"
             PATCH="${PATCH:-0}"
             if [[ "$MAJOR" =~ ^[0-9]+$ && "$MINOR" =~ ^[0-9]+$ && "$PATCH" =~ ^[0-9]+$ ]]; then
@@ -142,7 +142,7 @@ jobs:
               VERSION_CODE=1
             fi
             PKGVER="${RAW_VER//-/.}"
-            echo "Resolved release: tag=${TAG} version=${RAW_VER} versionCode=${VERSION_CODE} pkgver=${PKGVER} prerelease=${PRERELEASE}"
+            echo "Resolved release: tag=${TAG} version=${RAW_VER} versionCode=${VERSION_CODE} pkgver=${PKGVER}"
           fi
 
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
@@ -153,7 +153,7 @@ jobs:
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
   android:
-    name: Android APK & Shared Tests
+    name: Android APK & Flutter Tests
     needs: version
     if: needs.version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
@@ -167,8 +167,11 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
 
       - name: Decode optional release keystore
         id: signing
@@ -182,21 +185,25 @@ jobs:
             echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; APK will use an ephemeral debug keystore."
           fi
 
-      - name: Run shared tests and build Release APK
+      - name: Run Flutter tests and build Release APK
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+          VERSION_CODE: ${{ needs.version.outputs.version_code }}
         run: |
-          chmod +x ./gradlew
-          ./gradlew --max-workers=4 \
-            -PappVersionName="${{ needs.version.outputs.version }}" \
-            -PappVersionCode="${{ needs.version.outputs.version_code }}" \
-            :shared:desktopTest :androidApp:assembleRelease
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+          flutter build apk --release \
+            --build-name="${VERSION}" \
+            --build-number="${VERSION_CODE}" \
+            --dart-define=VOLTLITE_VERSION="${VERSION}"
           mkdir -p dist
-          cp androidApp/build/outputs/apk/release/VoltLite-release.apk \
-            "dist/VoltLite-${{ needs.version.outputs.version }}-android.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "dist/VoltLite-${VERSION}-android.apk"
           ls -lh dist/
 
       - name: Upload Android APK artifact
@@ -206,7 +213,7 @@ jobs:
           path: dist/VoltLite-*-android.apk
 
   desktop-linux:
-    name: Linux x86_64 Desktop Package
+    name: Linux x86_64 Native Package
     needs: version
     if: needs.version.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
@@ -214,51 +221,44 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - name: Install Linux GTK3 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          channel: 'stable'
+          cache: true
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build Linux Desktop fat JAR
+      - name: Build native Linux x86_64 bundle
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          VERSION_CODE: ${{ needs.version.outputs.version_code }}
         run: |
-          chmod +x ./gradlew
-          ./gradlew --max-workers=4 \
-            -PappVersionName="${VERSION}" \
-            :shared:desktopTest :desktopApp:packageReleaseUberJarForCurrentOS
+          flutter pub get
+          flutter test
+          flutter build linux --release \
+            --build-name="${VERSION}" \
+            --build-number="${VERSION_CODE}" \
+            --dart-define=VOLTLITE_VERSION="${VERSION}"
 
-          JAR="$(find desktopApp/build/compose/jars -maxdepth 1 -name '*-release.jar' | head -n1)"
           STAGE="dist/VoltLite-${VERSION}-linux-x86_64"
           mkdir -p "${STAGE}/usr/lib/voltlite" "${STAGE}/usr/bin" \
                    "${STAGE}/usr/share/applications" "${STAGE}/usr/share/icons/hicolor/scalable/apps"
-          cp "$JAR" "${STAGE}/usr/lib/voltlite/voltlite.jar"
-          cat <<EOF > "${STAGE}/usr/bin/voltlite"
+          cp -a build/linux/x64/release/bundle/. "${STAGE}/usr/lib/voltlite/"
+          cat <<'EOF' > "${STAGE}/usr/bin/voltlite"
           #!/usr/bin/env bash
-          SCRIPT_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
-          CACHE_DIR="\${XDG_CACHE_HOME:-\$HOME/.cache}/VoltLite"
-          mkdir -p "\$CACHE_DIR" 2>/dev/null || true
-          exec java \\
-            -Dvoltlite.version=${VERSION} \\
-            -Xms16m -Xmx192m \\
-            -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 \\
-            -XX:TieredStopAtLevel=1 \\
-            -XX:+UseSerialGC \\
-            -XX:+AutoCreateSharedArchive \\
-            -XX:SharedArchiveFile="\${CACHE_DIR}/voltlite.jsa" \\
-            --enable-native-access=ALL-UNNAMED \\
-            -jar "\${SCRIPT_DIR}/../lib/voltlite/voltlite.jar" "\$@"
+          SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          exec "${SCRIPT_DIR}/../lib/voltlite/voltlite" "$@"
           EOF
-          chmod +x "${STAGE}/usr/bin/voltlite"
-          cp desktopApp/assets/voltlite.desktop "${STAGE}/usr/share/applications/"
-          cp desktopApp/assets/voltlite.svg "${STAGE}/usr/share/icons/hicolor/scalable/apps/"
+          chmod +x "${STAGE}/usr/bin/voltlite" "${STAGE}/usr/lib/voltlite/voltlite"
+          cp linux/packaging/voltlite.desktop "${STAGE}/usr/share/applications/"
+          cp linux/packaging/voltlite.svg "${STAGE}/usr/share/icons/hicolor/scalable/apps/"
           cp README.md "${STAGE}/"
           tar -C dist -czf "dist/VoltLite-${VERSION}-linux-x86_64.tar.gz" "VoltLite-${VERSION}-linux-x86_64"
-          cp desktopApp/packaging/PKGBUILD dist/
+          cp linux/packaging/PKGBUILD dist/
           sed -i "s/^pkgver=.*/pkgver=${{ needs.version.outputs.pkgver }}/" dist/PKGBUILD
           ls -lh dist/
 
@@ -305,11 +305,11 @@ jobs:
             ### Android (APK)
             Téléchargez et installez `VoltLite-${{ needs.version.outputs.version }}-android.apk` (Android 9+ / API 28+).
 
-            ### Linux x86_64 (Compose Multiplatform — nécessite Java 21+)
+            ### Linux x86_64 (natif Flutter AOT — zéro Java)
             Décompressez `VoltLite-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz` et lancez `usr/bin/voltlite`.
 
             ### Arch / CachyOS
-            Depuis `desktopApp/packaging/`, lancez `makepkg -si` (dépendance : `java-runtime>=21`).
+            Depuis `linux/packaging/`, lancez `makepkg -si` (dépendances : `gtk3`, `libepoxy`, `fontconfig`).
           files: |
             release-assets/VoltLite-*
             release-assets/PKGBUILD
