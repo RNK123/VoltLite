@@ -369,21 +369,65 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                       separatorBuilder: (_, __) => const SizedBox(height: 8),
                       itemBuilder: (_, idx) {
                         final d = found[idx];
-                        return ListTile(
-                          shape: RoundedRectangleBorder(
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: VoltColors.surface,
                             borderRadius: BorderRadius.circular(14),
-                            side: const BorderSide(color: VoltColors.border),
+                            border: Border.all(color: VoltColors.border),
                           ),
-                          tileColor: VoltColors.surface,
-                          leading: const Icon(
-                            Icons.router_rounded,
-                            color: VoltColors.accentCyan,
-                          ),
-                          title: Text(d.gwId),
-                          subtitle: Text('${d.ip} • Protocole ${d.version}'),
-                          trailing: FilledButton(
-                            onPressed: () => _applyDiscovered(d),
-                            child: const Text('Sélectionner'),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.router_rounded,
+                                color: VoltColors.accentCyan,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      d.gwId,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: VoltColors.textPrimary,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${d.ip} • Protocole ${d.version}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: VoltColors.textSecondary,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                flex: 0,
+                                child: FilledButton(
+                                  onPressed: () => _applyDiscovered(d),
+                                  style: FilledButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                  ),
+                                  child: const Text('Choisir'),
+                                ),
+                              ),
+                            ],
                           ),
                         );
                       },
@@ -426,12 +470,22 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                 const SizedBox(height: 10),
                 DropdownButtonFormField<DeviceType>(
                   initialValue: _type,
+                  isExpanded: true,
+                  dropdownColor: VoltColors.surfaceElevated,
+                  iconEnabledColor: VoltColors.textSecondary,
+                  style: const TextStyle(
+                    color: VoltColors.textPrimary,
+                    fontSize: 13.5,
+                  ),
                   decoration: const InputDecoration(labelText: 'Type'),
                   items: [
                     for (final t in DeviceType.values)
                       DropdownMenuItem(
                         value: t,
-                        child: Text(deviceTypeLabel(t)),
+                        child: Text(
+                          deviceTypeLabel(t),
+                          style: const TextStyle(color: VoltColors.textPrimary),
+                        ),
                       ),
                   ],
                   onChanged: (t) {
@@ -471,11 +525,26 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                     Expanded(
                       child: DropdownButtonFormField<TuyaProtocolVersion>(
                         initialValue: _version,
+                        isExpanded: true,
+                        dropdownColor: VoltColors.surfaceElevated,
+                        iconEnabledColor: VoltColors.textSecondary,
+                        style: const TextStyle(
+                          color: VoltColors.textPrimary,
+                          fontSize: 13.5,
+                        ),
                         decoration:
                             const InputDecoration(labelText: 'Protocole'),
                         items: [
                           for (final v in TuyaProtocolVersion.values)
-                            DropdownMenuItem(value: v, child: Text(v.code)),
+                            DropdownMenuItem(
+                              value: v,
+                              child: Text(
+                                v.code,
+                                style: const TextStyle(
+                                  color: VoltColors.textPrimary,
+                                ),
+                              ),
+                            ),
                         ],
                         onChanged: (v) {
                           if (v != null) setState(() => _version = v);
@@ -501,13 +570,25 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                     value: _shutterSupportsPosition,
                     onChanged: (v) =>
                         setState(() => _shutterSupportsPosition = v),
-                    title: const Text('Supporte le pourcentage (%)'),
+                    title: const Text(
+                      'Supporte le pourcentage (%)',
+                      style: TextStyle(
+                        color: VoltColors.textPrimary,
+                        fontSize: 13.5,
+                      ),
+                    ),
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     value: _shutterUseOnOff,
                     onChanged: (v) => setState(() => _shutterUseOnOff = v),
-                    title: const Text('Commandes on / off au lieu de open / close'),
+                    title: const Text(
+                      'Commandes on / off au lieu de open / close',
+                      style: TextStyle(
+                        color: VoltColors.textPrimary,
+                        fontSize: 13.5,
+                      ),
+                    ),
                   ),
                 ],
                 if (_formError != null) ...[

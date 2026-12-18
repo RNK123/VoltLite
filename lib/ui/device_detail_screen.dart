@@ -25,8 +25,14 @@ class DeviceDetailScreen extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Supprimer l\'appareil ?'),
-        content: Text('« ${config.name} » sera retiré de VoltLite.'),
+        title: const Text(
+          'Supprimer l\'appareil ?',
+          style: TextStyle(color: VoltColors.textPrimary),
+        ),
+        content: Text(
+          '« ${config.name} » sera retiré de VoltLite.',
+          style: const TextStyle(color: VoltColors.textSecondary),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -89,12 +95,16 @@ class DeviceDetailScreen extends StatelessWidget {
                               ),
                               Row(
                                 children: [
-                                  Text(
-                                    '${config.room} • ${deviceTypeLabel(config.type)}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(fontSize: 12.5),
+                                  Flexible(
+                                    child: Text(
+                                      '${config.room} • ${deviceTypeLabel(config.type)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(fontSize: 12.5),
+                                    ),
                                   ),
                                   const SizedBox(width: 8),
                                   ConnectionBadge(
@@ -436,40 +446,48 @@ class _MultiChannelDetailSection extends StatelessWidget {
               color: activeCount > 0 ? VoltColors.borderActive : VoltColors.border,
             ),
           ),
-          child: Row(
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      activeCount > 0
-                          ? 'Alimentation active'
-                          : 'Toutes les sorties sont éteintes',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 15,
-                      ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    activeCount > 0
+                        ? 'Alimentation active'
+                        : 'Toutes les sorties sont éteintes',
+                    style: const TextStyle(
+                      color: VoltColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '$activeCount / ${config.channels.length} $unit',
-                      style: const TextStyle(
-                        color: VoltColors.textSecondary,
-                        fontSize: 13,
-                      ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$activeCount / ${config.channels.length} $unit',
+                    style: const TextStyle(
+                      color: VoltColors.textSecondary,
+                      fontSize: 13,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              OutlinedButton(
-                onPressed: () => onToggleAll(false),
-                child: const Text('Tout éteindre'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: () => onToggleAll(true),
-                child: const Text('Tout allumer'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => onToggleAll(false),
+                    child: const Text('Tout éteindre'),
+                  ),
+                  FilledButton(
+                    onPressed: () => onToggleAll(true),
+                    child: const Text('Tout allumer'),
+                  ),
+                ],
               ),
             ],
           ),
@@ -498,6 +516,7 @@ class _MultiChannelDetailSection extends StatelessWidget {
                           Text(
                             ch.name,
                             style: const TextStyle(
+                              color: VoltColors.textPrimary,
                               fontWeight: FontWeight.w600,
                               fontSize: 15,
                             ),
@@ -636,7 +655,10 @@ class _ShutterDetailSectionState extends State<_ShutterDetailSection> {
               children: [
                 Text(
                   'Position cible : $pct %',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    color: VoltColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 Slider(
                   value: pct.toDouble(),

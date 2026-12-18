@@ -72,7 +72,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         return Dialog(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(22),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -218,8 +218,10 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               ),
             ],
             const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 4,
+              runSpacing: 4,
               children: [
                 TextButton(
                   onPressed: () {
@@ -282,7 +284,10 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               children: [
                 Text(
                   '${(clamped * 100).round()} %',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    color: VoltColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 Text(
                   totalBytes > 0
@@ -411,21 +416,20 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               ),
             ],
             const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 TextButton(
                   onPressed: () => _handleClose(state),
                   child: const Text('Fermer'),
                 ),
-                if (release != null) ...[
-                  const SizedBox(width: 8),
+                if (release != null)
                   OutlinedButton(
                     onPressed: () => vm.openUpdateReleasePage(release),
                     child: const Text('Ouvrir sur GitHub'),
                   ),
-                ],
-                const SizedBox(width: 8),
                 FilledButton(
                   onPressed: () {
                     if (requiresAuth && _tokenCtrl.text.trim().isNotEmpty) {

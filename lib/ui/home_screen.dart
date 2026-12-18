@@ -254,9 +254,8 @@ class _HomeTopBar extends StatelessWidget {
             icon: const Icon(Icons.add_rounded, size: 22),
           ),
           const SizedBox(width: 6),
-          PopupMenuButton<String>(
+          IconButton(
             tooltip: 'Outils et options',
-            icon: const Icon(Icons.more_vert_rounded),
             style: IconButton.styleFrom(
               backgroundColor: VoltColors.surface,
               foregroundColor: VoltColors.textPrimary,
@@ -265,76 +264,304 @@ class _HomeTopBar extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
             ),
-            onSelected: (value) {
-              switch (value) {
-                case 'rescan':
-                  viewModel.rescanAndHealAllLanIps();
-                case 'privacy':
-                  showPrivacyDialog(context: context, viewModel: viewModel);
-                case 'sync':
-                  showSyncDialog(context: context, viewModel: viewModel);
-                case 'update':
-                  viewModel.checkForUpdatesManual();
-                  showUpdateDialog(context: context, viewModel: viewModel);
-              }
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: 'rescan',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.radar_rounded, size: 19),
-                  title: Text('Rescan LAN'),
+            onPressed: () => _showHomeOptionsSheet(context, viewModel),
+            icon: const Icon(Icons.more_vert_rounded),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _showHomeOptionsSheet(
+  BuildContext context,
+  MainViewModel viewModel,
+) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: const Color(0xAA000000),
+    builder: (sheetCtx) => _HomeOptionsSheet(
+      parentContext: context,
+      viewModel: viewModel,
+    ),
+  );
+}
+
+class _HomeOptionsSheet extends StatelessWidget {
+  const _HomeOptionsSheet({
+    required this.parentContext,
+    required this.viewModel,
+  });
+
+  final BuildContext parentContext;
+  final MainViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: VoltColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(
+          top: BorderSide(color: VoltColors.borderStrong),
+          left: BorderSide(color: VoltColors.borderStrong),
+          right: BorderSide(color: VoltColors.borderStrong),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: VoltColors.borderStrong,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                 ),
               ),
-              PopupMenuItem(
-                value: 'privacy',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    viewModel.localOnlyMode
+              const SizedBox(height: 14),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                child: Text(
+                  'Outils et options',
+                  style: TextStyle(
+                    color: VoltColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ListenableBuilder(
+                listenable: viewModel,
+                builder: (_, __) {
+                  final localOnly = viewModel.localOnlyMode;
+                  return _SheetActionTile(
+                    icon: localOnly
                         ? Icons.shield_rounded
                         : Icons.cloud_outlined,
-                    size: 19,
-                    color: viewModel.localOnlyMode
+                    iconColor: localOnly
                         ? VoltColors.accentEmerald
                         : VoltColors.accentCyan,
-                  ),
-                  title: Text(
-                    viewModel.localOnlyMode
-                        ? 'Mode 100 % Local (Actif)'
-                        : 'Mode Local / Cloud',
-                  ),
-                ),
+                    iconBg: localOnly ? VoltColors.emerald14 : VoltColors.cyan14,
+                    title: '100 % Local',
+                    subtitle: localOnly
+                        ? 'Zéro Cloud actif (Wi-Fi local uniquement)'
+                        : 'Local prioritaire avec secours Cloud',
+                    onTap: () => viewModel.setLocalOnlyMode(!localOnly),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (viewModel.hasCloudToken)
+                          IconButton(
+                            tooltip: 'Options de confidentialité',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              Navigator.of(context).pop();
+                              showPrivacyDialog(
+                                context: parentContext,
+                                viewModel: viewModel,
+                              );
+                            },
+                            icon: const Icon(
+                              Icons.tune_rounded,
+                              size: 18,
+                              color: VoltColors.textSecondary,
+                            ),
+                          ),
+                        Switch(
+                          value: localOnly,
+                          activeThumbColor: VoltColors.accentEmerald,
+                          activeTrackColor: VoltColors.emerald28,
+                          onChanged: viewModel.setLocalOnlyMode,
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
-              const PopupMenuItem(
-                value: 'sync',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.sync_rounded, size: 19),
-                  title: Text('Synchro Téléphone'),
-                ),
+              const SizedBox(height: 8),
+              _SheetActionTile(
+                icon: Icons.radar_rounded,
+                iconColor: VoltColors.accentCyan,
+                iconBg: VoltColors.cyan14,
+                title: 'Rescan LAN',
+                subtitle: 'Actualiser les adresses IP locales des appareils',
+                onTap: () {
+                  Navigator.of(context).pop();
+                  viewModel.rescanAndHealAllLanIps();
+                },
               ),
-              const PopupMenuDivider(),
-              PopupMenuItem(
-                value: 'update',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.system_update_alt_rounded, size: 19),
-                  title: const Text('Vérifier les mises à jour'),
-                  subtitle: Text(
-                    'Version ${viewModel.appVersion}',
-                    style: const TextStyle(fontSize: 11.5),
-                  ),
-                ),
+              const SizedBox(height: 8),
+              _SheetActionTile(
+                icon: Icons.sync_rounded,
+                iconColor: VoltColors.accentAmber,
+                iconBg: VoltColors.amber14,
+                title: 'Synchro Téléphone',
+                subtitle: 'Partager ou importer vos appareils en Wi-Fi local',
+                onTap: () {
+                  Navigator.of(context).pop();
+                  showSyncDialog(
+                    context: parentContext,
+                    viewModel: viewModel,
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+              ValueListenableBuilder<UpdateState>(
+                valueListenable: viewModel.updateState,
+                builder: (_, upState, __) {
+                  final badgeText = _HomeTopBar._updateBannerText(upState);
+                  return _SheetActionTile(
+                    icon: Icons.system_update_alt_rounded,
+                    iconColor: badgeText != null
+                        ? VoltColors.accentAmber
+                        : VoltColors.textPrimary,
+                    iconBg: badgeText != null
+                        ? VoltColors.amber14
+                        : VoltColors.surfaceElevated,
+                    title: 'Mises à jour',
+                    subtitle: badgeText != null
+                        ? '$badgeText • Actuelle v${viewModel.appVersion}'
+                        : 'Version ${viewModel.appVersion}',
+                    trailing: badgeText != null
+                        ? Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: VoltColors.amber16,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: VoltColors.amber50),
+                            ),
+                            child: const Text(
+                              'Nouveau',
+                              style: TextStyle(
+                                color: VoltColors.accentAmber,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          )
+                        : const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 20,
+                            color: VoltColors.textSecondary,
+                          ),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      viewModel.checkForUpdatesManual();
+                      showUpdateDialog(
+                        context: parentContext,
+                        viewModel: viewModel,
+                      );
+                    },
+                  );
+                },
               ),
             ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SheetActionTile extends StatelessWidget {
+  const _SheetActionTile({
+    required this.icon,
+    required this.iconColor,
+    required this.iconBg,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final Color iconBg;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: VoltColors.surfaceMuted,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        highlightColor: VoltColors.surfaceElevated.withValues(alpha: 0.7),
+        splashColor: VoltColors.surfaceCardHover.withValues(alpha: 0.5),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: VoltColors.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(icon, size: 20, color: iconColor),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: VoltColors.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: VoltColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              trailing ??
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: VoltColors.textSecondary,
+                  ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -362,7 +589,16 @@ class _RoomFilterRow extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(
-              label: const Text('Tous'),
+              label: Text(
+                'Tous',
+                style: TextStyle(
+                  color: selectedRoom == null
+                      ? VoltColors.accentAmber
+                      : VoltColors.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               selected: selectedRoom == null,
               onSelected: (_) => onSelectRoom(null),
               selectedColor: VoltColors.amber18,
@@ -378,7 +614,16 @@ class _RoomFilterRow extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: ChoiceChip(
-                label: Text(room),
+                label: Text(
+                  room,
+                  style: TextStyle(
+                    color: selectedRoom == room
+                        ? VoltColors.accentAmber
+                        : VoltColors.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
                 selected: selectedRoom == room,
                 onSelected: (_) => onSelectRoom(room),
                 selectedColor: VoltColors.amber18,

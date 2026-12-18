@@ -313,26 +313,35 @@ class _PowerStripBentoCard extends StatelessWidget {
                 latencyMs: state.latencyMs,
               ),
               const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed: () => onToggleAll(!isAnyOn),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor:
-                      isAnyOn ? VoltColors.accentAmber : VoltColors.textPrimary,
-                  side: BorderSide(
-                    color: isAnyOn ? VoltColors.amber50 : VoltColors.border,
+              Tooltip(
+                message: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
+                child: Semantics(
+                  button: true,
+                  label: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
+                  child: InkWell(
+                    onTap: () => onToggleAll(!isAnyOn),
+                    customBorder: const CircleBorder(),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color:
+                            isAnyOn ? VoltColors.accentAmber : VoltColors.background,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isAnyOn ? VoltColors.amber65 : VoltColors.border,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.power_settings_new_rounded,
+                        size: 20,
+                        color: isAnyOn
+                            ? VoltColors.background
+                            : VoltColors.textSecondary,
+                      ),
+                    ),
                   ),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                icon: const Icon(Icons.power_settings_new_rounded, size: 15),
-                label: Text(
-                  isAnyOn ? 'Tout éteindre' : 'Tout allumer',
-                  style: const TextStyle(fontSize: 12),
                 ),
               ),
             ],
@@ -415,10 +424,10 @@ class _OutletChip extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
                 child: Padding(
                   padding: const EdgeInsets.all(2),
-                  child: Icon(
+                  child: const Icon(
                     Icons.edit_rounded,
                     size: 13,
-                    color: VoltColors.textSecondary.withValues(alpha: 0.7),
+                    color: VoltColors.textSecondary,
                   ),
                 ),
               ),

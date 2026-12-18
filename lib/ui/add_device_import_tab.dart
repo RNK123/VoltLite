@@ -184,6 +184,7 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                       Text(
                         'Importer depuis $appName',
                         style: const TextStyle(
+                          color: VoltColors.textPrimary,
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
                         ),
@@ -312,6 +313,7 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                       const Text(
                         'Importer via Tuya IoT Platform',
                         style: TextStyle(
+                          color: VoltColors.textPrimary,
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
                         ),
@@ -327,10 +329,25 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                       const SizedBox(height: 14),
                       DropdownButtonFormField<TuyaCloudRegion>(
                         initialValue: _region,
+                        isExpanded: true,
+                        dropdownColor: VoltColors.surfaceElevated,
+                        iconEnabledColor: VoltColors.textSecondary,
+                        style: const TextStyle(
+                          color: VoltColors.textPrimary,
+                          fontSize: 13.5,
+                        ),
                         decoration: const InputDecoration(labelText: 'Région'),
                         items: [
                           for (final r in TuyaCloudRegion.values)
-                            DropdownMenuItem(value: r, child: Text(r.label)),
+                            DropdownMenuItem(
+                              value: r,
+                              child: Text(
+                                r.label,
+                                style: const TextStyle(
+                                  color: VoltColors.textPrimary,
+                                ),
+                              ),
+                            ),
                         ],
                         onChanged: (r) {
                           if (r != null) setState(() => _region = r);

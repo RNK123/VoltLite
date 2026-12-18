@@ -20,8 +20,8 @@ class VoltColors {
   static const Color accentCyan = Color(0xFF38BDF8);
   static const Color accentCoral = Color(0xFFF43F5E);
   static const Color textPrimary = Color(0xFFF8FAFC);
-  static const Color textSecondary = Color(0xFF94A3B8);
-  static const Color textMuted = Color(0xFF64748B);
+  static const Color textSecondary = Color(0xFFA6B5C8);
+  static const Color textMuted = Color(0xFF8594AA);
 
   static const Color bg70 = Color(0xB3090C11);
   static const Color amber08 = Color(0x14FFB020);
@@ -68,15 +68,121 @@ class VoltTheme {
     const scheme = ColorScheme.dark(
       primary: VoltColors.accentAmber,
       onPrimary: Color(0xFF090C12),
+      primaryContainer: VoltColors.amber18,
+      onPrimaryContainer: VoltColors.accentAmber,
       secondary: VoltColors.accentCyan,
       onSecondary: Color(0xFF090C12),
+      secondaryContainer: VoltColors.cyan18,
+      onSecondaryContainer: VoltColors.accentCyan,
       tertiary: VoltColors.accentEmerald,
+      onTertiary: Color(0xFF090C12),
+      tertiaryContainer: VoltColors.emerald18,
+      onTertiaryContainer: VoltColors.accentEmerald,
+      error: VoltColors.accentCoral,
+      onError: VoltColors.textPrimary,
+      errorContainer: VoltColors.coral14,
+      onErrorContainer: VoltColors.accentCoral,
       surface: VoltColors.surface,
       onSurface: VoltColors.textPrimary,
-      surfaceContainerHighest: VoltColors.surfaceElevated,
+      surfaceContainerLowest: VoltColors.background,
+      surfaceContainerLow: VoltColors.surfaceMuted,
+      surfaceContainer: VoltColors.surface,
+      surfaceContainerHigh: VoltColors.surfaceElevated,
+      surfaceContainerHighest: VoltColors.surfaceCardHover,
       onSurfaceVariant: VoltColors.textSecondary,
       outline: VoltColors.border,
-      error: VoltColors.accentCoral,
+      outlineVariant: VoltColors.borderSubtle,
+      inverseSurface: VoltColors.textPrimary,
+      onInverseSurface: VoltColors.background,
+      inversePrimary: VoltColors.accentAmber,
+      surfaceTint: Colors.transparent,
+    );
+
+    const baseTextTheme = TextTheme(
+      displayLarge: TextStyle(
+        fontSize: 36,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.8,
+        color: VoltColors.textPrimary,
+      ),
+      displayMedium: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.6,
+        color: VoltColors.textPrimary,
+      ),
+      displaySmall: TextStyle(
+        fontSize: 26,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.5,
+        color: VoltColors.textPrimary,
+      ),
+      headlineLarge: TextStyle(
+        fontSize: 26,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.5,
+        color: VoltColors.textPrimary,
+      ),
+      headlineMedium: TextStyle(
+        fontSize: 24,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.5,
+        color: VoltColors.textPrimary,
+      ),
+      headlineSmall: TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.3,
+        color: VoltColors.textPrimary,
+      ),
+      titleLarge: TextStyle(
+        fontSize: 19,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.25,
+        fontFeatures: [FontFeature.tabularFigures()],
+        color: VoltColors.textPrimary,
+      ),
+      titleMedium: TextStyle(
+        fontSize: 14.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.1,
+        fontFeatures: [FontFeature.tabularFigures()],
+        color: VoltColors.textPrimary,
+      ),
+      titleSmall: TextStyle(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+        color: VoltColors.textPrimary,
+      ),
+      bodyLarge: TextStyle(
+        fontSize: 14.5,
+        color: VoltColors.textPrimary,
+      ),
+      bodyMedium: TextStyle(
+        fontSize: 13.5,
+        color: VoltColors.textSecondary,
+      ),
+      bodySmall: TextStyle(
+        fontSize: 12,
+        color: VoltColors.textSecondary,
+      ),
+      labelLarge: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        fontFeatures: [FontFeature.tabularFigures()],
+        color: VoltColors.textPrimary,
+      ),
+      labelMedium: TextStyle(
+        fontSize: 11.5,
+        fontWeight: FontWeight.w500,
+        fontFeatures: [FontFeature.tabularFigures()],
+        color: VoltColors.textPrimary,
+      ),
+      labelSmall: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w500,
+        color: VoltColors.textSecondary,
+      ),
     );
 
     return ThemeData(
@@ -88,6 +194,8 @@ class VoltTheme {
       dividerColor: VoltColors.borderSubtle,
       splashFactory: InkSparkle.splashFactory,
       hoverColor: VoltColors.surfaceCardHover.withValues(alpha: 0.45),
+      iconTheme: const IconThemeData(color: VoltColors.textPrimary),
+      primaryIconTheme: const IconThemeData(color: VoltColors.textPrimary),
       fontFamilyFallback: const [
         'Noto Sans',
         'Cantarell',
@@ -95,46 +203,46 @@ class VoltTheme {
         'DejaVu Sans',
         'sans-serif',
       ],
-      textTheme: const TextTheme(
-        headlineMedium: TextStyle(
-          fontSize: 24,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.5,
-          color: VoltColors.textPrimary,
-        ),
-        titleLarge: TextStyle(
+      textTheme: baseTextTheme,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: VoltColors.background,
+        foregroundColor: VoltColors.textPrimary,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        iconTheme: IconThemeData(color: VoltColors.textPrimary),
+        titleTextStyle: TextStyle(
           fontSize: 19,
           fontWeight: FontWeight.w600,
           letterSpacing: -0.25,
-          fontFeatures: [FontFeature.tabularFigures()],
           color: VoltColors.textPrimary,
-        ),
-        titleMedium: TextStyle(
-          fontSize: 14.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.1,
-          fontFeatures: [FontFeature.tabularFigures()],
-          color: VoltColors.textPrimary,
-        ),
-        bodyMedium: TextStyle(
-          fontSize: 13.5,
-          color: VoltColors.textSecondary,
-        ),
-        labelLarge: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          fontFeatures: [FontFeature.tabularFigures()],
-        ),
-        labelMedium: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w500,
-          fontFeatures: [FontFeature.tabularFigures()],
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: VoltColors.accentAmber,
           foregroundColor: const Color(0xFF090C12),
+          disabledBackgroundColor: VoltColors.surfaceElevated,
+          disabledForegroundColor: VoltColors.textMuted,
+          textStyle: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          minimumSize: const Size(0, 36),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: VoltColors.surfaceElevated,
+          foregroundColor: VoltColors.textPrimary,
+          disabledBackgroundColor: VoltColors.surfaceMuted,
+          disabledForegroundColor: VoltColors.textMuted,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          side: const BorderSide(color: VoltColors.border),
           textStyle: const TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w600,
@@ -149,6 +257,7 @@ class VoltTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: VoltColors.textPrimary,
+          disabledForegroundColor: VoltColors.textMuted,
           side: const BorderSide(color: VoltColors.border),
           textStyle: const TextStyle(
             fontSize: 13,
@@ -164,6 +273,7 @@ class VoltTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: VoltColors.textSecondary,
+          disabledForegroundColor: VoltColors.textMuted,
           textStyle: const TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w500,
@@ -175,6 +285,56 @@ class VoltTheme {
           ),
         ),
       ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return VoltColors.amber18;
+            }
+            return VoltColors.surface;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return VoltColors.textMuted;
+            }
+            if (states.contains(WidgetState.selected)) {
+              return VoltColors.accentAmber;
+            }
+            return VoltColors.textPrimary;
+          }),
+          iconColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return VoltColors.textMuted;
+            }
+            if (states.contains(WidgetState.selected)) {
+              return VoltColors.accentAmber;
+            }
+            return VoltColors.textSecondary;
+          }),
+          side: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return const BorderSide(color: VoltColors.amber50);
+            }
+            return const BorderSide(color: VoltColors.border);
+          }),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+      ),
+      dropdownMenuTheme: const DropdownMenuThemeData(
+        textStyle: TextStyle(color: VoltColors.textPrimary, fontSize: 13.5),
+        menuStyle: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(VoltColors.surfaceElevated),
+          surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: VoltColors.borderStrong),
+          ),
+        ),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: VoltColors.surfaceMuted,
@@ -183,10 +343,29 @@ class VoltTheme {
           color: VoltColors.textSecondary,
           fontSize: 12.5,
         ),
+        floatingLabelStyle: const TextStyle(
+          color: VoltColors.accentAmber,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w500,
+        ),
         hintStyle: const TextStyle(
           color: VoltColors.textMuted,
           fontSize: 12.5,
         ),
+        helperStyle: const TextStyle(
+          color: VoltColors.textSecondary,
+          fontSize: 11.5,
+        ),
+        errorStyle: const TextStyle(
+          color: VoltColors.accentCoral,
+          fontSize: 11.5,
+        ),
+        counterStyle: const TextStyle(
+          color: VoltColors.textSecondary,
+          fontSize: 11,
+        ),
+        prefixIconColor: VoltColors.textSecondary,
+        suffixIconColor: VoltColors.textSecondary,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         border: OutlineInputBorder(
@@ -201,6 +380,95 @@ class VoltTheme {
           borderRadius: BorderRadius.circular(10),
           borderSide:
               const BorderSide(color: VoltColors.accentAmber, width: 1.3),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: VoltColors.accentCoral),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide:
+              const BorderSide(color: VoltColors.accentCoral, width: 1.3),
+        ),
+      ),
+      listTileTheme: const ListTileThemeData(
+        textColor: VoltColors.textPrimary,
+        iconColor: VoltColors.textSecondary,
+        titleTextStyle: TextStyle(
+          color: VoltColors.textPrimary,
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+        ),
+        subtitleTextStyle: TextStyle(
+          color: VoltColors.textSecondary,
+          fontSize: 12.5,
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return VoltColors.accentAmber;
+          }
+          return VoltColors.textSecondary;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return VoltColors.amber28;
+          }
+          return VoltColors.surfaceMuted;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return VoltColors.amber50;
+          }
+          return VoltColors.borderStrong;
+        }),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: VoltColors.surface,
+        selectedColor: VoltColors.amber18,
+        disabledColor: VoltColors.surfaceMuted,
+        deleteIconColor: VoltColors.textSecondary,
+        checkmarkColor: VoltColors.accentAmber,
+        side: const BorderSide(color: VoltColors.border),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        labelStyle: const TextStyle(
+          color: VoltColors.textPrimary,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w500,
+        ),
+        secondaryLabelStyle: const TextStyle(
+          color: VoltColors.accentAmber,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+        ),
+        iconTheme: const IconThemeData(
+          color: VoltColors.textSecondary,
+          size: 16,
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: VoltColors.surfaceElevated,
+        contentTextStyle: const TextStyle(
+          color: VoltColors.textPrimary,
+          fontSize: 13.5,
+        ),
+        actionTextColor: VoltColors.accentAmber,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: VoltColors.borderStrong),
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: VoltColors.surface,
+        modalBackgroundColor: VoltColors.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        modalElevation: 0,
+        dragHandleColor: VoltColors.borderStrong,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
       scrollbarTheme: ScrollbarThemeData(
@@ -237,7 +505,18 @@ class VoltTheme {
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: VoltColors.surface,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        titleTextStyle: const TextStyle(
+          color: VoltColors.textPrimary,
+          fontSize: 18,
+          fontWeight: FontWeight.w600,
+        ),
+        contentTextStyle: const TextStyle(
+          color: VoltColors.textSecondary,
+          fontSize: 13.5,
+          height: 1.45,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
           side: const BorderSide(color: VoltColors.borderStrong),
@@ -247,6 +526,19 @@ class VoltTheme {
         color: VoltColors.surfaceElevated,
         elevation: 6,
         surfaceTintColor: Colors.transparent,
+        iconColor: VoltColors.textPrimary,
+        textStyle: const TextStyle(
+          color: VoltColors.textPrimary,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w500,
+        ),
+        labelTextStyle: const WidgetStatePropertyAll(
+          TextStyle(
+            color: VoltColors.textPrimary,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: const BorderSide(color: VoltColors.borderStrong),

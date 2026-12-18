@@ -186,7 +186,10 @@ class _AddDevicePairTabState extends State<AddDevicePairTab> {
                         hasSlToken
                             ? 'Compte Smart Life connecté — la Local Key sera récupérée automatiquement.'
                             : 'Connectez Smart Life (onglet Importer) pour récupérer la Local Key automatiquement, ou utilisez un jeton manuel.',
-                        style: const TextStyle(fontSize: 12.5),
+                        style: const TextStyle(
+                          color: VoltColors.textPrimary,
+                          fontSize: 12.5,
+                        ),
                       ),
                     ),
                     if (!hasSlToken)
@@ -231,12 +234,24 @@ class _AddDevicePairTabState extends State<AddDevicePairTab> {
                       const SizedBox(height: 10),
                       DropdownButtonFormField<DeviceType>(
                         initialValue: _selectedType,
+                        isExpanded: true,
+                        dropdownColor: VoltColors.surfaceElevated,
+                        iconEnabledColor: VoltColors.textSecondary,
+                        style: const TextStyle(
+                          color: VoltColors.textPrimary,
+                          fontSize: 13.5,
+                        ),
                         decoration: const InputDecoration(labelText: 'Type'),
                         items: [
                           for (final t in DeviceType.values)
                             DropdownMenuItem(
                               value: t,
-                              child: Text(deviceTypeLabel(t)),
+                              child: Text(
+                                deviceTypeLabel(t),
+                                style: const TextStyle(
+                                  color: VoltColors.textPrimary,
+                                ),
+                              ),
                             ),
                         ],
                         onChanged: (t) {
