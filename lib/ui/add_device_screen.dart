@@ -9,17 +9,51 @@ import 'add_device_pair_tab.dart';
 import 'theme/volt_theme.dart';
 import 'volt_components.dart';
 
+Future<void> showAddEditDeviceDialog({
+  required BuildContext context,
+  required MainViewModel viewModel,
+  String? existingDeviceId,
+}) async {
+  await showDialog<void>(
+    context: context,
+    barrierColor: const Color(0x99000000),
+    builder: (ctx) => Dialog(
+      backgroundColor: VoltColors.surface,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: VoltColors.borderStrong),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: 680,
+          maxHeight: 640,
+        ),
+        child: AddDeviceScreen(
+          viewModel: viewModel,
+          existingDeviceId: existingDeviceId,
+          dialogMode: true,
+          onBack: () => Navigator.of(ctx).pop(),
+        ),
+      ),
+    ),
+  );
+}
+
 class AddDeviceScreen extends StatefulWidget {
   const AddDeviceScreen({
     super.key,
     required this.viewModel,
     this.existingDeviceId,
     required this.onBack,
+    this.dialogMode = false,
   });
 
   final MainViewModel viewModel;
   final String? existingDeviceId;
   final VoidCallback onBack;
+  final bool dialogMode;
 
   @override
   State<AddDeviceScreen> createState() => _AddDeviceScreenState();
@@ -146,65 +180,135 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
   @override
   Widget build(BuildContext context) {
     final isEdit = _existing != null;
-    return Scaffold(
-      backgroundColor: VoltColors.background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Retour',
-                    onPressed: widget.onBack,
-                    icon: const Icon(Icons.arrow_back_rounded),
+    final content = Column(
+      children: [
+        Padding(
+          padding: widget.dialogMode
+              ? const EdgeInsets.fromLTRB(20, 14, 12, 10)
+              : const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Row(
+            children: [
+              if (!widget.dialogMode) ...[
+                IconButton(
+                  tooltip: 'Retour',
+                  onPressed: widget.onBack,
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
+                const SizedBox(width: 6),
+              ] else ...[
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: VoltColors.amber14,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: VoltColors.amber35),
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    isEdit ? 'Modifier l\'appareil' : 'Ajouter un appareil',
-                    style: Theme.of(context).textTheme.titleLarge,
+                  child: Icon(
+                    isEdit ? Icons.edit_outlined : Icons.add_rounded,
+                    size: 17,
+                    color: VoltColors.accentAmber,
                   ),
-                ],
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Text(
+                  isEdit ? 'Modifier l\'appareil' : 'Ajouter un appareil',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
               ),
-            ),
-            if (!isEdit)
-              TabBar(
-                controller: _tabController,
-                indicatorColor: VoltColors.accentAmber,
-                labelColor: VoltColors.accentAmber,
-                unselectedLabelColor: VoltColors.textSecondary,
-                tabs: const [
-                  Tab(text: 'Appairer'),
-                  Tab(text: 'Importer'),
-                  Tab(text: 'Scan LAN'),
-                  Tab(text: 'Manuel'),
-                ],
-              ),
-            Expanded(
-              child: isEdit
-                  ? _buildManualForm()
-                  : TabBarView(
+              if (widget.dialogMode)
+                IconButton(
+                  tooltip: 'Fermer (Échap)',
+                  onPressed: widget.onBack,
+                  icon: const Icon(Icons.close_rounded, size: 19),
+                ),
+            ],
+          ),
+        ),
+        if (widget.dialogMode)
+          const Divider(height: 1, color: VoltColors.borderSubtle),
+        if (!isEdit)
+          widget.dialogMode
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: VoltColors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: VoltColors.border),
+                    ),
+                    child: TabBar(
                       controller: _tabController,
-                      children: [
-                        AddDevicePairTab(
-                          viewModel: widget.viewModel,
-                          onNeedSmartLifeLogin: () =>
-                              _tabController.animateTo(1),
-                          onDone: widget.onBack,
-                        ),
-                        AddDeviceImportTab(
-                          viewModel: widget.viewModel,
-                          onDone: widget.onBack,
-                        ),
-                        _buildLanScanTab(),
-                        _buildManualForm(),
+                      dividerColor: Colors.transparent,
+                      indicatorSize: TabBarIndicatorSize.tab,
+                      indicator: BoxDecoration(
+                        color: VoltColors.surfaceElevated,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(color: VoltColors.amber35),
+                      ),
+                      labelColor: VoltColors.accentAmber,
+                      unselectedLabelColor: VoltColors.textSecondary,
+                      labelStyle: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      tabs: const [
+                        Tab(height: 34, text: 'Appairer'),
+                        Tab(height: 34, text: 'Importer'),
+                        Tab(height: 34, text: 'Scan LAN'),
+                        Tab(height: 34, text: 'Manuel'),
                       ],
                     ),
-            ),
-          ],
+                  ),
+                )
+              : TabBar(
+                  controller: _tabController,
+                  indicatorColor: VoltColors.accentAmber,
+                  labelColor: VoltColors.accentAmber,
+                  unselectedLabelColor: VoltColors.textSecondary,
+                  tabs: const [
+                    Tab(text: 'Appairer'),
+                    Tab(text: 'Importer'),
+                    Tab(text: 'Scan LAN'),
+                    Tab(text: 'Manuel'),
+                  ],
+                ),
+        Expanded(
+          child: isEdit
+              ? _buildManualForm()
+              : TabBarView(
+                  controller: _tabController,
+                  children: [
+                    AddDevicePairTab(
+                      viewModel: widget.viewModel,
+                      onNeedSmartLifeLogin: () => _tabController.animateTo(1),
+                      onDone: widget.onBack,
+                    ),
+                    AddDeviceImportTab(
+                      viewModel: widget.viewModel,
+                      onDone: widget.onBack,
+                    ),
+                    _buildLanScanTab(),
+                    _buildManualForm(),
+                  ],
+                ),
         ),
-      ),
+      ],
+    );
+
+    if (widget.dialogMode) {
+      return Material(
+        color: VoltColors.background,
+        child: content,
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: VoltColors.background,
+      body: SafeArea(child: content),
     );
   }
 

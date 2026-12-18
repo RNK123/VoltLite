@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'platform/volt_platform.dart';
 import 'ui/add_device_screen.dart';
+import 'ui/desktop/desktop_shell.dart';
 import 'ui/device_detail_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/theme/volt_theme.dart';
@@ -106,39 +107,46 @@ class _VoltLiteRootState extends State<VoltLiteRoot>
       title: 'VoltLite',
       debugShowCheckedModeBanner: false,
       theme: VoltTheme.buildDarkTheme(),
-      home: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): () {
-            if (_screen is! HomeVoltScreen) _goHome();
-          },
-        },
-        child: Focus(
-          autofocus: true,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 110),
-            child: switch (_screen) {
-              HomeVoltScreen() => HomeScreen(
-                  key: const ValueKey('home'),
-                  viewModel: widget.viewModel,
-                  onOpenDevice: _openDevice,
-                  onAddDevice: _openAdd,
-                ),
-              DetailVoltScreen(:final deviceId) => DeviceDetailScreen(
-                  key: ValueKey('detail-$deviceId'),
-                  viewModel: widget.viewModel,
-                  deviceId: deviceId,
-                  onBack: _goHome,
-                  onEdit: () => _openEdit(deviceId),
-                ),
-              AddEditVoltScreen(:final deviceId) => AddDeviceScreen(
-                  key: ValueKey('add-${deviceId ?? 'new'}'),
-                  viewModel: widget.viewModel,
-                  existingDeviceId: deviceId,
-                  onBack: _goHome,
-                ),
+      home: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 820) {
+            return DesktopShell(viewModel: widget.viewModel);
+          }
+          return CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () {
+                if (_screen is! HomeVoltScreen) _goHome();
+              },
             },
-          ),
-        ),
+            child: Focus(
+              autofocus: true,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 110),
+                child: switch (_screen) {
+                  HomeVoltScreen() => HomeScreen(
+                      key: const ValueKey('home'),
+                      viewModel: widget.viewModel,
+                      onOpenDevice: _openDevice,
+                      onAddDevice: _openAdd,
+                    ),
+                  DetailVoltScreen(:final deviceId) => DeviceDetailScreen(
+                      key: ValueKey('detail-$deviceId'),
+                      viewModel: widget.viewModel,
+                      deviceId: deviceId,
+                      onBack: _goHome,
+                      onEdit: () => _openEdit(deviceId),
+                    ),
+                  AddEditVoltScreen(:final deviceId) => AddDeviceScreen(
+                      key: ValueKey('add-${deviceId ?? 'new'}'),
+                      viewModel: widget.viewModel,
+                      existingDeviceId: deviceId,
+                      onBack: _goHome,
+                    ),
+                },
+              ),
+            ),
+          );
+        },
       ),
     );
   }

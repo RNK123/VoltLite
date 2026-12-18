@@ -16,6 +16,35 @@ IconData deviceTypeIcon(DeviceType type) {
   }
 }
 
+IconData roomIcon(String room) {
+  final lower = room.toLowerCase();
+  if (lower.contains('bureau') || lower.contains('office') || lower.contains('pc')) {
+    return Icons.desktop_windows_rounded;
+  }
+  if (lower.contains('salon') || lower.contains('séjour') || lower.contains('tv')) {
+    return Icons.weekend_rounded;
+  }
+  if (lower.contains('chambre') || lower.contains('bed')) {
+    return Icons.bed_rounded;
+  }
+  if (lower.contains('cuisine') || lower.contains('kitchen')) {
+    return Icons.kitchen_rounded;
+  }
+  if (lower.contains('bain') || lower.contains('sdb') || lower.contains('bath')) {
+    return Icons.bathtub_outlined;
+  }
+  if (lower.contains('garage') || lower.contains('atelier')) {
+    return Icons.garage_outlined;
+  }
+  if (lower.contains('jardin') || lower.contains('terrasse') || lower.contains('balcon')) {
+    return Icons.deck_rounded;
+  }
+  if (lower.contains('entrée') || lower.contains('couloir') || lower.contains('hall')) {
+    return Icons.sensor_door_outlined;
+  }
+  return Icons.home_outlined;
+}
+
 String deviceTypeLabel(DeviceType type) {
   switch (type) {
     case DeviceType.smartPlug:

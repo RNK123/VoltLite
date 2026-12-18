@@ -22,7 +22,11 @@ static void my_application_activate(GApplication* application) {
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
-  gtk_window_set_default_size(window, 1020, 740);
+  gtk_window_set_default_size(window, 1180, 760);
+  GdkGeometry min_hints;
+  min_hints.min_width = 820;
+  min_hints.min_height = 540;
+  gtk_window_set_geometry_hints(window, nullptr, &min_hints, GDK_HINT_MIN_SIZE);
   gtk_window_set_title(window, "VoltLite");
   gtk_window_set_icon_name(window, "voltlite");
 
@@ -34,7 +38,7 @@ static void my_application_activate(GApplication* application) {
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000
   // for transparent.
-  gdk_rgba_parse(&background_color, "#080B10");
+  gdk_rgba_parse(&background_color, "#090C11");
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));

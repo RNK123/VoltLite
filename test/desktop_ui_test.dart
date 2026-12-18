@@ -1,0 +1,257 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:voltlite/model/device_models.dart';
+import 'package:voltlite/platform/volt_platform.dart';
+import 'package:voltlite/ui/desktop/desktop_shell.dart';
+import 'package:voltlite/ui/theme/volt_theme.dart';
+import 'package:voltlite/viewmodel/main_viewmodel.dart';
+
+class _FakeDesktopPlatform extends VoltPlatform {
+  _FakeDesktopPlatform() : _store = MemoryKeyValueStore();
+
+  final MemoryKeyValueStore _store;
+
+  @override
+  bool get isDesktop => true;
+
+  @override
+  String get appVersion => '2.0.0';
+
+  @override
+  Directory get logDir => Directory.systemTemp;
+
+  @override
+  Directory get updateCacheDir => Directory.systemTemp;
+
+  @override
+  KeyValueStore get store => _store;
+
+  @override
+  Future<String> installDownloadedUpdate(File file, String releaseTag) async =>
+      'Installed $releaseTag';
+
+  @override
+  Future<bool> openUrl(String url) async => true;
+
+  @override
+  Future<bool> saveQrAndOpenCompanionApp(
+    String content,
+    CompanionApp app,
+  ) async =>
+      true;
+}
+
+MainViewModel _createSeededViewModel() {
+  final vm = MainViewModel(_FakeDesktopPlatform(), autoCheckUpdate: false);
+  vm.addOrUpdateDevice(
+    const DeviceConfig(
+      id: 'plug-1',
+      name: 'Lampe Bureau',
+      room: 'Bureau',
+      type: DeviceType.smartPlug,
+      ip: '192.168.1.20',
+      deviceId: 'dev-plug-1',
+    ),
+  );
+  vm.addOrUpdateDevice(
+    const DeviceConfig(
+      id: 'strip-1',
+      name: 'Multiprise Bureau',
+      room: 'Bureau',
+      type: DeviceType.powerStrip,
+      ip: '192.168.1.21',
+      deviceId: 'dev-strip-1',
+      channels: [
+        ChannelConfig(dpId: 1, name: 'PC', commandCode: 'switch_1'),
+        ChannelConfig(dpId: 2, name: 'Écran', commandCode: 'switch_2'),
+        ChannelConfig(dpId: 3, name: 'Lampe', commandCode: 'switch_3'),
+        ChannelConfig(dpId: 4, name: 'Chargeur', commandCode: 'switch_4'),
+      ],
+    ),
+  );
+  vm.addOrUpdateDevice(
+    const DeviceConfig(
+      id: 'shutter-1',
+      name: 'Volet Salon',
+      room: 'Salon',
+      type: DeviceType.rollerShutter,
+      ip: '192.168.1.22',
+      deviceId: 'dev-shutter-1',
+      channels: [],
+    ),
+  );
+  return vm;
+}
+
+void _setSurfaceSize(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+void main() {
+  group('DesktopShell UI', () {
+    testWidgets('renders sidebar, sections, and all device cards at 1280x800',
+        (tester) async {
+      _setSurfaceSize(tester, const Size(1280, 800));
+      final vm = _createSeededViewModel();
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: DesktopShell(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('VoltLite'), findsOneWidget);
+      expect(find.text('Tous les appareils'), findsWidgets);
+      expect(find.text('Bureau'), findsWidgets);
+      expect(find.text('Salon'), findsWidgets);
+      expect(find.text('PRISES & INTERRUPTEURS'), findsOneWidget);
+      expect(find.text('MULTIPRISES & CANAUX'), findsOneWidget);
+      expect(find.text('VOLETS ROULANTS'), findsOneWidget);
+      expect(find.text('Lampe Bureau'), findsOneWidget);
+      expect(find.text('Multiprise Bureau'), findsOneWidget);
+      expect(find.text('Volet Salon'), findsOneWidget);
+    });
+
+    testWidgets('selecting a device opens and closes the right inspector panel',
+        (tester) async {
+      _setSurfaceSize(tester, const Size(1280, 800));
+      final vm = _createSeededViewModel();
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: DesktopShell(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('DIAGNOSTIC RÉSEAU'), findsNothing);
+
+      await tester.tap(find.text('Lampe Bureau'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('TÉLÉMÉTRIE'), findsOneWidget);
+      expect(find.text('DIAGNOSTIC RÉSEAU'), findsOneWidget);
+      expect(find.text('192.168.1.20'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Fermer l\'inspecteur (Échap)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('DIAGNOSTIC RÉSEAU'), findsNothing);
+    });
+
+    testWidgets('filters by room in sidebar and by search query in header',
+        (tester) async {
+      _setSurfaceSize(tester, const Size(1280, 800));
+      final vm = _createSeededViewModel();
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: DesktopShell(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Salon').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Volet Salon'), findsOneWidget);
+      expect(find.text('Lampe Bureau'), findsNothing);
+
+      await tester.tap(find.text('Tous les appareils').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Lampe Bureau'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'Multiprise');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Multiprise Bureau'), findsOneWidget);
+      expect(find.text('Lampe Bureau'), findsNothing);
+      expect(find.text('Volet Salon'), findsNothing);
+    });
+
+    testWidgets('quick card controls toggle outlet and move roller shutter',
+        (tester) async {
+      _setSurfaceSize(tester, const Size(1280, 800));
+      final vm = _createSeededViewModel();
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: DesktopShell(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('PC'));
+      await tester.pumpAndSettle();
+      expect(vm.deviceStateNotifier('strip-1').value.channelStates[1], isTrue);
+
+      await tester.tap(find.text('Ouvrir'));
+      await tester.pumpAndSettle();
+      expect(
+        vm.deviceStateNotifier('shutter-1').value.shutterMoving,
+        ShutterDirection.opening,
+      );
+    });
+
+    testWidgets('opens desktop Add Device modal from header button',
+        (tester) async {
+      _setSurfaceSize(tester, const Size(1280, 800));
+      final vm = _createSeededViewModel();
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: DesktopShell(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Ajouter'));
+      await tester.pumpAndSettle();
+      // Let detectCurrentSsidHint's 1.5s fake timeout finish cleanly.
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(find.text('Ajouter un appareil'), findsOneWidget);
+      expect(find.text('Appairer'), findsOneWidget);
+      expect(find.text('Importer'), findsOneWidget);
+      expect(find.text('Scan LAN'), findsOneWidget);
+      expect(find.text('Manuel'), findsOneWidget);
+    });
+
+    testWidgets('renders cleanly at compact desktop width 840x600 with inspector',
+        (tester) async {
+      _setSurfaceSize(tester, const Size(840, 600));
+      final vm = _createSeededViewModel();
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: DesktopShell(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Multiprise Bureau'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('DIAGNOSTIC RÉSEAU'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
