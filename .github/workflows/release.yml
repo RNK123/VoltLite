@@ -230,26 +230,28 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --max-workers=4 \
             -PappVersionName="${VERSION}" \
-            :shared:desktopTest :desktopApp:packageUberJarForCurrentOS
+            :shared:desktopTest :desktopApp:packageReleaseUberJarForCurrentOS
 
-          JAR="$(find desktopApp/build/compose/jars -maxdepth 1 -name '*.jar' | head -n1)"
+          JAR="$(find desktopApp/build/compose/jars -maxdepth 1 -name '*-release.jar' | head -n1)"
           STAGE="dist/VoltLite-${VERSION}-linux-x86_64"
           mkdir -p "${STAGE}/usr/lib/voltlite" "${STAGE}/usr/bin" \
                    "${STAGE}/usr/share/applications" "${STAGE}/usr/share/icons/hicolor/scalable/apps"
           cp "$JAR" "${STAGE}/usr/lib/voltlite/voltlite.jar"
-          cat <<'EOF' > "${STAGE}/usr/bin/voltlite"
+          cat <<EOF > "${STAGE}/usr/bin/voltlite"
           #!/usr/bin/env bash
-          SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-          CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/VoltLite"
-          mkdir -p "$CACHE_DIR" 2>/dev/null || true
-          exec java \
-            -Xms32m -Xmx256m \
-            -XX:TieredStopAtLevel=1 \
-            -XX:+UseSerialGC \
-            -XX:+AutoCreateSharedArchive \
-            -XX:SharedArchiveFile="${CACHE_DIR}/voltlite.jsa" \
-            --enable-native-access=ALL-UNNAMED \
-            -jar "${SCRIPT_DIR}/../lib/voltlite/voltlite.jar" "$@"
+          SCRIPT_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+          CACHE_DIR="\${XDG_CACHE_HOME:-\$HOME/.cache}/VoltLite"
+          mkdir -p "\$CACHE_DIR" 2>/dev/null || true
+          exec java \\
+            -Dvoltlite.version=${VERSION} \\
+            -Xms16m -Xmx192m \\
+            -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 \\
+            -XX:TieredStopAtLevel=1 \\
+            -XX:+UseSerialGC \\
+            -XX:+AutoCreateSharedArchive \\
+            -XX:SharedArchiveFile="\${CACHE_DIR}/voltlite.jsa" \\
+            --enable-native-access=ALL-UNNAMED \\
+            -jar "\${SCRIPT_DIR}/../lib/voltlite/voltlite.jar" "\$@"
           EOF
           chmod +x "${STAGE}/usr/bin/voltlite"
           cp desktopApp/assets/voltlite.desktop "${STAGE}/usr/share/applications/"

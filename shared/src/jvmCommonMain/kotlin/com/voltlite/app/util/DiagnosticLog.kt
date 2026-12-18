@@ -3,10 +3,9 @@ package com.voltlite.app.util
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 object DiagnosticLog {
     private const val LOG_FILENAME = "diagnostics.log"
@@ -68,11 +67,9 @@ object DiagnosticLog {
                 if (backup.exists()) backup.delete()
                 target.renameTo(backup)
             }
-            val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
+            val timestamp = DateTimeFormatter.ISO_INSTANT.format(Instant.now().truncatedTo(ChronoUnit.SECONDS))
             val clean = message.replace('\r', ' ').replace('\n', ' ')
-            target.appendText("[${fmt.format(Date())}] $level [$tag] $clean\n")
+            target.appendText("[$timestamp] $level [$tag] $clean\n")
         }
     }
 }

@@ -6,8 +6,10 @@ import com.voltlite.app.model.TuyaProtocolVersion
 import com.voltlite.app.protocol.HybridDeviceController
 import com.voltlite.app.protocol.TuyaLanDiscovery
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +29,8 @@ internal class LanIpResolver(
     private val onDeviceResolved: (DeviceConfig) -> Unit
 ) {
     private val lastHealAttemptMs = HashMap<String, Long>()
+    private val probeLock = Any()
+    private var inFlightPort6668Scan: Deferred<List<String>>? = null
     private var scanJob: Job? = null
 
     private val _discoveredDevices = MutableStateFlow<List<DiscoveredTuyaDevice>>(emptyList())
@@ -77,7 +81,7 @@ internal class LanIpResolver(
 
             // 2. Fallback: cryptographic TCP 6668 verification across LAN Tuya hosts
             if (missingIds.isNotEmpty()) {
-                val openHosts = TuyaLanDiscovery.probeLanPort6668()
+                val openHosts = sharedLanPort6668Scan()
                 for (devId in missingIds.toList()) {
                     val current = findDevice(devId) ?: continue
                     val match = findMatchingHost(current, openHosts) ?: continue
@@ -89,7 +93,21 @@ internal class LanIpResolver(
 
     fun healAll() {
         synchronized(lastHealAttemptMs) { lastHealAttemptMs.clear() }
-        allDevices().forEach { healDevice(it.id) }
+        val devices = allDevices().filter { it.localKey.length >= MIN_LOCAL_KEY_LEN }
+        if (devices.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val openHosts = sharedLanPort6668Scan()
+            if (openHosts.isEmpty()) return@launch
+            for (dev in devices) {
+                launch {
+                    val current = findDevice(dev.id) ?: return@launch
+                    val match = findMatchingHost(current, openHosts) ?: return@launch
+                    if (match.first != current.ip || match.second != current.protocolVersion) {
+                        onDeviceResolved(current.copy(ip = match.first, protocolVersion = match.second))
+                    }
+                }
+            }
+        }
     }
 
     fun healDevice(deviceId: String) {
@@ -102,11 +120,24 @@ internal class LanIpResolver(
         scope.launch(Dispatchers.IO) {
             val current = findDevice(deviceId) ?: return@launch
             if (current.localKey.length < MIN_LOCAL_KEY_LEN) return@launch
-            val match = findMatchingHost(current, TuyaLanDiscovery.probeLanPort6668()) ?: return@launch
+            val match = findMatchingHost(current, sharedLanPort6668Scan()) ?: return@launch
             if (match.first != current.ip || match.second != current.protocolVersion) {
                 onDeviceResolved(current.copy(ip = match.first, protocolVersion = match.second))
             }
         }
+    }
+
+    private suspend fun sharedLanPort6668Scan(): List<String> {
+        val deferred = synchronized(probeLock) {
+            inFlightPort6668Scan?.takeIf { it.isActive } ?: scope.async(Dispatchers.IO) {
+                try {
+                    TuyaLanDiscovery.probeLanPort6668()
+                } finally {
+                    synchronized(probeLock) { inFlightPort6668Scan = null }
+                }
+            }.also { inFlightPort6668Scan = it }
+        }
+        return deferred.await()
     }
 
     private suspend fun findMatchingHost(
@@ -115,14 +146,19 @@ internal class LanIpResolver(
     ): Pair<String, TuyaProtocolVersion>? {
         if (device.localKey.length < MIN_LOCAL_KEY_LEN) return null
         for (candidateIp in openHosts) {
-            val version = TuyaLanDiscovery.verifyDeviceAtIp(candidateIp, device.deviceId, device.localKey)
+            val version = TuyaLanDiscovery.verifyDeviceAtIp(
+                ip = candidateIp,
+                deviceId = device.deviceId,
+                localKey = device.localKey,
+                preferredVersion = device.protocolVersion
+            )
             if (version != null) return candidateIp to version
         }
         return null
     }
 
     private companion object {
-        const val UDP_DISCOVERY_TIMEOUT_MS = 5_000L
+        const val UDP_DISCOVERY_TIMEOUT_MS = 2_500L
         const val HEAL_COOLDOWN_MS = 15_000L
         const val MIN_LOCAL_KEY_LEN = 16
     }

@@ -55,11 +55,21 @@ compose.desktop {
         mainClass = "com.voltlite.desktop.MainKt"
         jvmArgs(
             "-Dvoltlite.version=$fullAppVersion",
-            "-Xms32m",
-            "-Xmx256m",
+            "-Xms16m",
+            "-Xmx192m",
+            "-XX:MinHeapFreeRatio=10",
+            "-XX:MaxHeapFreeRatio=30",
             "-XX:TieredStopAtLevel=1",
             "-XX:+UseSerialGC"
         )
+
+        buildTypes.release.proguard {
+            version.set("7.6.1")
+            obfuscate.set(false)
+            optimize.set(true)
+            joinOutputJars.set(true)
+            configurationFiles.from(project.file("proguard-rules.pro"))
+        }
 
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)

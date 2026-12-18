@@ -13,26 +13,28 @@ build() {
     cd "$startdir/../.."
     ./gradlew --no-daemon --max-workers=4 \
         -PappVersionName="$pkgver" \
-        :shared:desktopTest :desktopApp:packageUberJarForCurrentOS
+        :shared:desktopTest :desktopApp:packageReleaseUberJarForCurrentOS
 }
 
 package() {
     local _jar
-    _jar="$(find "$startdir/../../desktopApp/build/compose/jars" -maxdepth 1 -name '*.jar' | head -n1)"
+    _jar="$(find "$startdir/../../desktopApp/build/compose/jars" -maxdepth 1 -name '*-release.jar' | head -n1)"
     install -Dm644 "$_jar" "$pkgdir/usr/lib/voltlite/voltlite.jar"
 
-    install -Dm755 /dev/stdin "$pkgdir/usr/bin/voltlite" <<'EOF'
+    install -Dm755 /dev/stdin "$pkgdir/usr/bin/voltlite" <<EOF
 #!/usr/bin/env bash
-CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/VoltLite"
-mkdir -p "$CACHE_DIR" 2>/dev/null || true
-exec java \
-  -Xms32m -Xmx256m \
-  -XX:TieredStopAtLevel=1 \
-  -XX:+UseSerialGC \
-  -XX:+AutoCreateSharedArchive \
-  -XX:SharedArchiveFile="${CACHE_DIR}/voltlite.jsa" \
-  --enable-native-access=ALL-UNNAMED \
-  -jar /usr/lib/voltlite/voltlite.jar "$@"
+CACHE_DIR="\${XDG_CACHE_HOME:-\$HOME/.cache}/VoltLite"
+mkdir -p "\$CACHE_DIR" 2>/dev/null || true
+exec java \\
+  -Dvoltlite.version=${pkgver} \\
+  -Xms16m -Xmx192m \\
+  -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 \\
+  -XX:TieredStopAtLevel=1 \\
+  -XX:+UseSerialGC \\
+  -XX:+AutoCreateSharedArchive \\
+  -XX:SharedArchiveFile="\${CACHE_DIR}/voltlite.jsa" \\
+  --enable-native-access=ALL-UNNAMED \\
+  -jar /usr/lib/voltlite/voltlite.jar "\$@"
 EOF
 
     install -Dm644 "$startdir/../assets/voltlite.desktop" \

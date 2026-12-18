@@ -95,6 +95,8 @@ class TuyaLocalClient(
     private val pendingSeqTimestamps = ConcurrentHashMap<Int, Long>()
     private val wakeupChannel = Channel<Unit>(Channel.CONFLATED)
     private val writeMutex = Mutex()
+    // Reused exclusively on the single runConnectionLoop coroutine (avoids 4 KB alloc every 8s burst).
+    private val sharedReadBuf = ByteArray(READ_BUFFER_SIZE)
 
     private var connectionJob: Job? = null
     private var wakeBurstJob: Job? = null
@@ -299,9 +301,8 @@ class TuyaLocalClient(
 
         try {
             val session = openConnectedSession()
-            val readBuf = ByteArray(READ_BUFFER_SIZE)
-            val initialReadLen = runInitialBurstPhase(session, readBuf, purePreWarm)
-            runWarmWindowLoop(session, readBuf, initialReadLen)
+            val initialReadLen = runInitialBurstPhase(session, sharedReadBuf, purePreWarm)
+            runWarmWindowLoop(session, sharedReadBuf, initialReadLen)
         } finally {
             isPurePreWarm.set(false)
             inWarmIdle.set(false)
@@ -392,7 +393,14 @@ class TuyaLocalClient(
         readLen: Int,
         remainingMs: Long
     ): Int {
-        session.socket.soTimeout = remainingMs.coerceIn(1L, warmReadTimeoutMs).toInt()
+        // Commands already bypass readWarmChunk via trySendDirect(), so use a longer read timeout
+        // when no unacked command is pending (cuts ~80% of SocketTimeoutException allocations).
+        val maxSliceMs = if (session.unackedDps != null) {
+            minOf(warmReadTimeoutMs, UNACKED_POLL_TIMEOUT_MS)
+        } else {
+            warmReadTimeoutMs
+        }
+        session.socket.soTimeout = remainingMs.coerceIn(1L, maxSliceMs).toInt()
         inWarmIdle.set(true)
         return try {
             readAndDrain(session, readBuf, readLen)
@@ -660,8 +668,10 @@ class TuyaLocalClient(
         const val DEFAULT_READ_TIMEOUT_MS = 1_100
         // Matches ESP8266 ~3s DTIM=1 sleep threshold so port 6668 is not held past active window.
         const val DEFAULT_POST_COMMAND_WARM_MS = 3_000L
-        const val DEFAULT_WARM_READ_TIMEOUT_MS = 120L
+        const val DEFAULT_WARM_READ_TIMEOUT_MS = 500L
         const val DEFAULT_FOREGROUND_POLL_MS = 8_000L
+
+        private const val UNACKED_POLL_TIMEOUT_MS = 150L
 
         private const val MAX_BURST_ATTEMPTS = 3
         private const val OFFLINE_FAILURE_THRESHOLD = 3

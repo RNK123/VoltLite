@@ -160,6 +160,34 @@ class TuyaLanDiscoveryTest {
         assertNull(TuyaLanDiscovery.parseUdpFrame(badAad, encrypted = true, fallbackIp = "192.168.1.90"))
     }
 
+    @Test
+    fun buildVersionProbeOrder_prioritizesPreferredVersionWithoutDuplicates() {
+        assertEquals(
+            listOf(
+                com.voltlite.app.model.TuyaProtocolVersion.V3_3,
+                com.voltlite.app.model.TuyaProtocolVersion.V3_4,
+                com.voltlite.app.model.TuyaProtocolVersion.V3_1
+            ),
+            TuyaLanDiscovery.buildVersionProbeOrder(null)
+        )
+        assertEquals(
+            listOf(
+                com.voltlite.app.model.TuyaProtocolVersion.V3_4,
+                com.voltlite.app.model.TuyaProtocolVersion.V3_3,
+                com.voltlite.app.model.TuyaProtocolVersion.V3_1
+            ),
+            TuyaLanDiscovery.buildVersionProbeOrder(com.voltlite.app.model.TuyaProtocolVersion.V3_4)
+        )
+        assertEquals(
+            listOf(
+                com.voltlite.app.model.TuyaProtocolVersion.V3_1,
+                com.voltlite.app.model.TuyaProtocolVersion.V3_3,
+                com.voltlite.app.model.TuyaProtocolVersion.V3_4
+            ),
+            TuyaLanDiscovery.buildVersionProbeOrder(com.voltlite.app.model.TuyaProtocolVersion.V3_1)
+        )
+    }
+
     private fun buildUdpFrame(payload: ByteArray, withReturnCode: Boolean): ByteArray {
         val rcSize = if (withReturnCode) 4 else 0
         val bodyLen = rcSize + payload.size

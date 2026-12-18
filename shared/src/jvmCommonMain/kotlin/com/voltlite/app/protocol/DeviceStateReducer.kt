@@ -86,6 +86,13 @@ internal object DeviceStateReducer {
         config: DeviceConfig,
         dps: Map<Int, JsonPrimitive>
     ): DeviceRuntimeState {
+        var dpsChanged = false
+        for ((k, v) in dps) {
+            if (current.dps[k] != v) {
+                dpsChanged = true
+                break
+            }
+        }
         val updatedChannels = updateChannels(current.channelStates, config) { ch -> dps[ch.dpId] }
         val shutterPos = (dps[config.shutterPositionDp]?.intOrNull ?: current.shutterPosition)
             .coerceIn(MIN_SHUTTER_POS, MAX_SHUTTER_POS)
@@ -93,8 +100,15 @@ internal object DeviceStateReducer {
             dps[config.shutterControlDp]?.contentOrNull,
             current.shutterMoving
         )
+        if (!dpsChanged &&
+            updatedChannels === current.channelStates &&
+            shutterPos == current.shutterPosition &&
+            shutterDir == current.shutterMoving
+        ) {
+            return current
+        }
         return current.copy(
-            dps = current.dps + dps,
+            dps = if (dpsChanged) current.dps + dps else current.dps,
             channelStates = updatedChannels,
             shutterPosition = shutterPos,
             shutterMoving = shutterDir
@@ -168,6 +182,16 @@ internal object DeviceStateReducer {
         val watts = powerRaw?.div(POWER_SCALE) ?: current.watts
         val voltage = voltageRaw?.div(POWER_SCALE) ?: current.voltage
         val currentMa = currentRaw ?: current.currentMa
+        // Avoid allocating a new history list & triggering UI recomposition every 8s on steady 0 W standby plugs.
+        if (watts == 0.0 &&
+            current.watts == 0.0 &&
+            voltage == current.voltage &&
+            currentMa == current.currentMa &&
+            current.historyWatts.isNotEmpty() &&
+            current.historyWatts.last() == 0f
+        ) {
+            return current
+        }
         val history = if (powerRaw != null) {
             appendWattHistory(current.historyWatts, watts.toFloat())
         } else {

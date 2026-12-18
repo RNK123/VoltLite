@@ -36,10 +36,10 @@ object TuyaLanDiscovery {
     private const val UDP_HEADER_NO_RC = TuyaPacket.HEADER_SIZE
     private const val UDP_HEADER_WITH_RC = TuyaPacket.HEADER_SIZE + TuyaPacket.RETURN_CODE_SIZE
     private const val AES_BLOCK_SIZE = 16
-    private const val PROBE_CONCURRENCY = 48
-    private const val PROBE_CONNECT_TIMEOUT_MS = 350
-    private const val VERIFY_CONNECT_TIMEOUT_MS = 1_000
-    private const val VERIFY_READ_TIMEOUT_MS = 1_500
+    private const val PROBE_CONCURRENCY = 64
+    private const val PROBE_CONNECT_TIMEOUT_MS = 220
+    private const val VERIFY_CONNECT_TIMEOUT_MS = 650
+    private const val VERIFY_READ_TIMEOUT_MS = 1_000
     private const val V35_MIN_FRAME_SIZE = 40
     private const val V35_AAD_OFFSET = 4
     private const val V35_AAD_LEN = 14
@@ -151,17 +151,31 @@ object TuyaLanDiscovery {
     }
 
     suspend fun probeLanPort6668(): List<String> = coroutineScope {
-        val localIp = TuyaTransport.findLocalLanIpv4() ?: return@coroutineScope emptyList()
-        val prefix = localIp.substringBeforeLast('.')
+        val localIps = TuyaTransport.findAllLocalLanIpv4s(includeEthAndWifiAlias = true)
+        if (localIps.isEmpty()) return@coroutineScope emptyList()
+        val localIpSet = localIps.toSet()
+
+        // Prioritize known ARP neighbors first, then sweep remaining /24 hosts using numeric IPs (zero DNS).
+        val targets = LinkedHashSet<String>(256)
+        targets.addAll(TuyaTransport.readArpLanNeighbors(excludeIps = localIpSet))
+        for (localIp in localIps) {
+            val prefix = localIp.substringBeforeLast('.')
+            for (host in 1..254) {
+                val ip = "$prefix.$host"
+                if (ip !in localIpSet) targets += ip
+            }
+        }
+
         val semaphore = Semaphore(PROBE_CONCURRENCY)
-        (1..254).map { host ->
+        targets.map { target ->
             async(Dispatchers.IO) {
-                val target = "$prefix.$host"
-                if (target == localIp) return@async null
+                val addr = TuyaTransport.parseIpv4SocketAddress(target, TuyaTransport.TUYA_TCP_PORT)
+                    ?: return@async null
                 semaphore.withPermit {
                     runCatching {
                         Socket().use { sock ->
-                            sock.connect(InetSocketAddress(target, TuyaTransport.TUYA_TCP_PORT), PROBE_CONNECT_TIMEOUT_MS)
+                            sock.tcpNoDelay = true
+                            sock.connect(addr, PROBE_CONNECT_TIMEOUT_MS)
                         }
                         target
                     }.getOrNull()
@@ -173,17 +187,37 @@ object TuyaLanDiscovery {
     suspend fun verifyDeviceAtIp(
         ip: String,
         deviceId: String,
-        localKey: String
+        localKey: String,
+        preferredVersion: TuyaProtocolVersion? = null
     ): TuyaProtocolVersion? = withContext(Dispatchers.IO) {
         if (localKey.length < TuyaTransport.LOCAL_KEY_LEN) return@withContext null
         val address = TuyaTransport.parseIpv4SocketAddress(ip, TuyaTransport.TUYA_TCP_PORT)
             ?: InetSocketAddress(ip, TuyaTransport.TUYA_TCP_PORT)
         val keys = TuyaKeyMaterial.fromLocalKey(localKey)
-        when {
-            tryQueryV31(address, deviceId, keys) -> TuyaProtocolVersion.V3_1
-            tryQueryV33(address, deviceId, keys) -> TuyaProtocolVersion.V3_3
-            tryQueryV34(address, deviceId, keys) -> TuyaProtocolVersion.V3_4
-            else -> null
+        val order = buildVersionProbeOrder(preferredVersion)
+        for (version in order) {
+            val matched = when (version) {
+                TuyaProtocolVersion.V3_3 -> tryQueryV33(address, deviceId, keys)
+                TuyaProtocolVersion.V3_4 -> tryQueryV34(address, deviceId, keys)
+                TuyaProtocolVersion.V3_1 -> tryQueryV31(address, deviceId, keys)
+            }
+            if (matched) return@withContext version
+        }
+        null
+    }
+
+    internal fun buildVersionProbeOrder(preferred: TuyaProtocolVersion?): List<TuyaProtocolVersion> {
+        val defaults = listOf(
+            TuyaProtocolVersion.V3_3,
+            TuyaProtocolVersion.V3_4,
+            TuyaProtocolVersion.V3_1
+        )
+        if (preferred == null) return defaults
+        return buildList(3) {
+            add(preferred)
+            for (v in defaults) {
+                if (v != preferred) add(v)
+            }
         }
     }
 
