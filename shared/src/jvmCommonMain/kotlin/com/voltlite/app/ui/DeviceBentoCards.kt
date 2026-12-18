@@ -5,7 +5,9 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,24 +59,46 @@ internal fun DeviceBentoSlot(
     runtimeStatesFlow: StateFlow<Map<String, DeviceRuntimeState>>,
     onOpenDevice: (String) -> Unit,
     onToggleChannel: (String, Int) -> Unit,
-    onControlShutter: (String, String) -> Unit
+    onControlShutter: (String, String) -> Unit,
+    onToggleAllChannels: (String, Boolean) -> Unit = { _, _ -> },
+    onRequestRenameChannel: (String, ChannelConfig) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
     val state by collectDeviceStateAsState(runtimeStatesFlow, device.id)
     val openClick = remember(onOpenDevice, device.id) { { onOpenDevice(device.id) } }
 
-    when (device.type) {
-        DeviceType.POWER_STRIP -> {
+    when {
+        device.type == DeviceType.POWER_STRIP ||
+            (device.type == DeviceType.WALL_SWITCH && device.channels.size >= 2) -> {
             val toggleCh = remember(onToggleChannel, haptic, device.id) {
                 { dpId: Int ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onToggleChannel(device.id, dpId)
                 }
             }
-            PowerStripBentoCard(device, state, openClick, toggleCh)
+            val toggleAll = remember(onToggleAllChannels, haptic, device.id) {
+                { turnOn: Boolean ->
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleAllChannels(device.id, turnOn)
+                }
+            }
+            val renameCh = remember(onRequestRenameChannel, haptic, device.id) {
+                { ch: ChannelConfig ->
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onRequestRenameChannel(device.id, ch)
+                }
+            }
+            PowerStripBentoCard(
+                config = device,
+                state = state,
+                onClick = openClick,
+                onToggleChannel = toggleCh,
+                onToggleAll = toggleAll,
+                onRenameChannel = renameCh
+            )
         }
 
-        DeviceType.ROLLER_SHUTTER -> {
+        device.type == DeviceType.ROLLER_SHUTTER -> {
             val onAction = remember(onControlShutter, device.id) {
                 { action: String -> onControlShutter(device.id, action) }
             }
@@ -115,7 +139,7 @@ private fun CompactDeviceBentoCard(
 
     Surface(
         onClick = onClick,
-        shape = VoltShapes.Card22,
+        shape = VoltShapes.Card20,
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
@@ -129,15 +153,15 @@ private fun CompactDeviceBentoCard(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (isOn) VoltColors.Amber20 else VoltColors.Bg70),
+                        .clip(VoltShapes.Card12)
+                        .background(if (isOn) VoltColors.Amber18 else VoltColors.Bg70),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = config.type.icon(),
                         contentDescription = null,
                         tint = if (isOn) VoltColors.AccentAmber else VoltColors.TextSecondary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
@@ -145,20 +169,21 @@ private fun CompactDeviceBentoCard(
                     onClick = onQuickToggle,
                     shape = CircleShape,
                     color = if (isOn) VoltColors.AccentAmber else VoltColors.Background,
-                    border = if (isOn) null else VoltBorders.Default
+                    border = if (isOn) VoltBorders.Amber65 else VoltBorders.Default,
+                    modifier = Modifier.size(44.dp)
                 ) {
-                    Icon(
-                        imageVector = VoltIcons.PowerSettingsNew,
-                        contentDescription = "Basculer",
-                        tint = if (isOn) VoltColors.Background else VoltColors.TextSecondary,
-                        modifier = Modifier
-                            .padding(8.dp)
-                            .size(18.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = VoltIcons.PowerSettingsNew,
+                            contentDescription = if (isOn) "Éteindre" else "Allumer",
+                            tint = if (isOn) VoltColors.Background else VoltColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = config.name,
                 style = MaterialTheme.typography.titleMedium,
@@ -181,13 +206,13 @@ private fun CompactDeviceBentoCard(
             ) {
                 val metricText = when (config.type) {
                     DeviceType.SMART_PLUG -> if (isOn) String.format(Locale.US, "%.0f W", state.power.watts) else "Veille"
-                    DeviceType.WALL_SWITCH -> "${state.activeCount}/${state.totalChannels} actifs"
+                    DeviceType.WALL_SWITCH -> if (isOn) "Allumé" else "Éteint"
                     else -> if (isOn) "Allumé" else "Éteint"
                 }
                 Text(
                     text = metricText,
+                    style = MaterialTheme.typography.labelLarge,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
                     color = if (isOn) VoltColors.AccentAmber else VoltColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -205,14 +230,48 @@ private fun PowerStripBentoCard(
     config: DeviceConfig,
     state: DeviceRuntimeState,
     onClick: () -> Unit,
-    onToggleChannel: (Int) -> Unit
+    onToggleChannel: (Int) -> Unit,
+    onToggleAll: (Boolean) -> Unit,
+    onRenameChannel: (ChannelConfig) -> Unit
 ) {
     val isOn = state.isAnyOn
+    val bgColor by animateColorAsState(
+        targetValue = if (isOn) VoltColors.SurfaceElevated else VoltColors.Surface,
+        animationSpec = FastColorSpec,
+        label = "stripBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isOn) VoltColors.BorderEmeraldActive else VoltColors.Border,
+        animationSpec = FastColorSpec,
+        label = "stripBorder"
+    )
+    val masterBg by animateColorAsState(
+        targetValue = if (isOn) VoltColors.AccentEmerald else VoltColors.Background,
+        animationSpec = FastColorSpec,
+        label = "masterBtnBg"
+    )
+    val handleMasterToggle = remember(onToggleAll, isOn) { { onToggleAll(!isOn) } }
+
+    val unitLabel = if (config.type == DeviceType.WALL_SWITCH) "canaux actifs" else "prises actives"
+    val wattsSuffix = if (isOn && state.power.watts >= 0.5) {
+        String.format(Locale.US, " • %.0f W", state.power.watts)
+    } else {
+        ""
+    }
+    val channelsPerRow = when {
+        config.channels.size <= 3 -> config.channels.size.coerceAtLeast(1)
+        config.channels.size == 4 -> 2
+        else -> 3
+    }
+    val channelRows = remember(config.channels, channelsPerRow) {
+        config.channels.chunked(channelsPerRow)
+    }
+
     Surface(
         onClick = onClick,
-        shape = VoltShapes.Card22,
-        color = if (isOn) VoltColors.SurfaceElevated else VoltColors.Surface,
-        border = if (isOn) VoltBorders.Active else VoltBorders.Default,
+        shape = VoltShapes.Card20,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -220,6 +279,21 @@ private fun PowerStripBentoCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(VoltShapes.Card12)
+                        .background(if (isOn) VoltColors.Emerald18 else VoltColors.Bg70),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = config.type.icon(),
+                        contentDescription = null,
+                        tint = if (isOn) VoltColors.AccentEmerald else VoltColors.TextSecondary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = config.name,
@@ -228,70 +302,158 @@ private fun PowerStripBentoCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${config.room} • ${state.activeCount}/${config.channels.size} prises actives",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "${config.room} • ${state.activeCount}/${config.channels.size} $unitLabel$wattsSuffix",
+                        style = MaterialTheme.typography.labelMedium,
                         fontSize = 12.sp,
+                        color = if (isOn) VoltColors.TextPrimary92 else VoltColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(Modifier.width(8.dp))
                 LatencyPill(state.connectionState, state.latencyMs)
+                Spacer(Modifier.width(8.dp))
+
+                // Master power toggle button (>= 44dp touch target, independent of card click)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(if (isOn) VoltColors.Emerald18 else VoltColors.Bg70),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        onClick = handleMasterToggle,
+                        shape = CircleShape,
+                        color = masterBg,
+                        border = if (isOn) VoltBorders.Emerald65 else VoltBorders.Default,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = VoltIcons.PowerSettingsNew,
+                                contentDescription = if (isOn) "Tout éteindre" else "Tout allumer",
+                                tint = if (isOn) VoltColors.Background else VoltColors.TextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                config.channels.forEach { ch ->
-                    ChannelTile(
-                        channel = ch,
-                        isOn = state.channelStates[ch.dpId] == true,
-                        onToggle = onToggleChannel,
-                        modifier = Modifier.weight(1f)
-                    )
+            if (channelRows.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    channelRows.forEach { rowChannels ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowChannels.forEach { ch ->
+                                ChannelTile(
+                                    channel = ch,
+                                    isOn = state.channelStates[ch.dpId] == true,
+                                    horizontalLayout = channelsPerRow <= 2,
+                                    onToggle = onToggleChannel,
+                                    onLongPress = onRenameChannel,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(channelsPerRow - rowChannels.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelTile(
     channel: ChannelConfig,
     isOn: Boolean,
+    horizontalLayout: Boolean,
     onToggle: (Int) -> Unit,
+    onLongPress: (ChannelConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onClick = remember(onToggle, channel.dpId) { { onToggle(channel.dpId) } }
+    val handleLongClick = remember(onLongPress, channel) { { onLongPress(channel) } }
+    val tileBg by animateColorAsState(
+        targetValue = if (isOn) VoltColors.Amber18 else VoltColors.Background,
+        animationSpec = FastColorSpec,
+        label = "chTileBg"
+    )
+    val tileBorder = if (isOn) VoltBorders.Amber65 else VoltBorders.Default
+
     Surface(
-        onClick = onClick,
         shape = VoltShapes.Card14,
-        color = if (isOn) VoltColors.Amber18 else VoltColors.Background,
-        border = if (isOn) VoltBorders.Amber65 else VoltBorders.Default,
+        color = tileBg,
+        border = tileBorder,
         modifier = modifier
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
+        if (horizontalLayout) {
+            Row(
                 modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (isOn) VoltColors.AccentAmber else VoltColors.TextSecondary40)
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = channel.name,
-                fontSize = 11.sp,
-                fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isOn) VoltColors.TextPrimary else VoltColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                    .fillMaxWidth()
+                    .clip(VoltShapes.Card14)
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = handleLongClick,
+                        onLongClickLabel = "Renommer ${channel.name}"
+                    )
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (isOn) VoltColors.AccentAmber else VoltColors.TextSecondary40)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = channel.name,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isOn) VoltColors.TextPrimary else VoltColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(VoltShapes.Card14)
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = handleLongClick,
+                        onLongClickLabel = "Renommer ${channel.name}"
+                    )
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (isOn) VoltColors.AccentAmber else VoltColors.TextSecondary40)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = channel.name,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isOn) VoltColors.TextPrimary else VoltColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -312,7 +474,7 @@ private fun RollerShutterBentoCard(
 
     Surface(
         onClick = onClick,
-        shape = VoltShapes.Card22,
+        shape = VoltShapes.Card20,
         color = VoltColors.SurfaceElevated,
         border = BorderStroke(1.dp, cardBorderColor),
         modifier = Modifier.fillMaxWidth()

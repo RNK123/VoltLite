@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -26,19 +28,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.voltlite.app.model.ChannelConfig
 import com.voltlite.app.model.DeviceConfig
 import com.voltlite.app.model.DeviceRuntimeState
+import com.voltlite.app.model.DeviceType
 import com.voltlite.app.model.ShutterDirection
 import com.voltlite.app.ui.theme.VoltBorders
 import com.voltlite.app.ui.theme.VoltColors
@@ -204,6 +211,7 @@ private fun CountdownCard(remainingSeconds: Int, onSetCountdown: (Int) -> Unit) 
                     val s = remainingSeconds % SECONDS_PER_MINUTE
                     Text(
                         text = String.format(Locale.US, "%02d:%02d:%02d", h, m, s),
+                        style = MaterialTheme.typography.labelLarge,
                         color = VoltColors.AccentCyan,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
@@ -250,7 +258,13 @@ private fun TelemetryCard(
         Column(modifier = Modifier.padding(14.dp)) {
             Text(text = label, fontSize = 11.sp, color = VoltColors.TextSecondary)
             Spacer(Modifier.height(4.dp))
-            Text(text = value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent)
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = accent
+            )
         }
     }
 }
@@ -260,9 +274,14 @@ internal fun MultiChannelDetailContent(
     config: DeviceConfig,
     state: DeviceRuntimeState,
     onToggleChannel: (Int) -> Unit,
-    onToggleAll: (Boolean) -> Unit
+    onToggleAll: (Boolean) -> Unit,
+    onRenameChannel: (Int, String) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
+    var renamingChannel by remember { mutableStateOf<ChannelConfig?>(null) }
+    val isAnyOn = state.isAnyOn
+    val unitLabel = if (config.type == DeviceType.WALL_SWITCH) "canaux actifs" else "prises actives"
+
     val allOnClick = remember(haptic, onToggleAll) {
         {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -276,36 +295,98 @@ internal fun MultiChannelDetailContent(
         }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    // Hero power status card
+    Surface(
+        shape = VoltShapes.Card20,
+        color = if (isAnyOn) VoltColors.SurfaceElevated else VoltColors.Surface,
+        border = if (isAnyOn) VoltBorders.EmeraldActive else VoltBorders.Default,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        SelectablePill(
-            label = "Tout allumer",
-            selected = true,
-            selectedTextColor = VoltColors.AccentAmber,
-            selectedBg = VoltColors.Amber16,
-            selectedBorder = VoltBorders.Amber50,
-            shape = VoltShapes.Card16,
-            verticalPadding = 12.dp,
-            fontSize = 14.sp,
-            onClick = allOnClick,
-            modifier = Modifier.weight(1f)
-        )
-        SelectablePill(
-            label = "Tout éteindre",
-            selected = false,
-            selectedTextColor = VoltColors.TextPrimary,
-            selectedBg = VoltColors.SurfaceElevated,
-            selectedBorder = VoltBorders.Default,
-            unselectedBg = VoltColors.SurfaceElevated,
-            unselectedTextColor = VoltColors.TextPrimary,
-            shape = VoltShapes.Card16,
-            verticalPadding = 12.dp,
-            fontSize = 14.sp,
-            onClick = allOffClick,
-            modifier = Modifier.weight(1f)
-        )
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(VoltShapes.Card14)
+                        .background(if (isAnyOn) VoltColors.Emerald18 else VoltColors.Bg70),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = config.type.icon(),
+                        contentDescription = null,
+                        tint = if (isAnyOn) VoltColors.AccentEmerald else VoltColors.TextSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${state.activeCount} / ${config.channels.size} $unitLabel",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = VoltColors.TextPrimary
+                    )
+                    Text(
+                        text = if (isAnyOn) "Alimentation active" else "Toutes les sorties sont éteintes",
+                        fontSize = 12.sp,
+                        color = if (isAnyOn) VoltColors.AccentEmerald else VoltColors.TextSecondary
+                    )
+                }
+                if (state.power.watts >= 0.5) {
+                    Surface(
+                        shape = VoltShapes.Pill,
+                        color = VoltColors.Amber14,
+                        border = VoltBorders.Amber28
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "%.0f W", state.power.watts),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VoltColors.AccentAmber,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SelectablePill(
+                    label = "Tout allumer",
+                    selected = !isAnyOn,
+                    selectedTextColor = VoltColors.AccentEmerald,
+                    selectedBg = VoltColors.Emerald18,
+                    selectedBorder = VoltBorders.Emerald50,
+                    unselectedBg = VoltColors.Background,
+                    unselectedTextColor = VoltColors.TextPrimary,
+                    shape = VoltShapes.Card14,
+                    verticalPadding = 12.dp,
+                    fontSize = 13.5.sp,
+                    onClick = allOnClick,
+                    modifier = Modifier.weight(1f)
+                )
+                SelectablePill(
+                    label = "Tout éteindre",
+                    selected = isAnyOn,
+                    selectedTextColor = VoltColors.AccentCoral,
+                    selectedBg = VoltColors.Coral14,
+                    selectedBorder = VoltBorders.Coral60,
+                    unselectedBg = VoltColors.Background,
+                    unselectedTextColor = VoltColors.TextSecondary,
+                    shape = VoltShapes.Card14,
+                    verticalPadding = 12.dp,
+                    fontSize = 13.5.sp,
+                    onClick = allOffClick,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     }
 
     val switchColors = voltSwitchColors()
@@ -325,20 +406,52 @@ internal fun MultiChannelDetailContent(
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(if (isOn) VoltColors.AccentAmber else VoltColors.TextSecondary40)
+                )
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = ch.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = ch.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         text = "Canal DP ${ch.dpId} • ${if (isOn) "Allumé" else "Éteint"}",
                         fontSize = 12.sp,
                         color = if (isOn) VoltColors.AccentAmber else VoltColors.TextSecondary
                     )
                 }
+                IconButton(onClick = { renamingChannel = ch }) {
+                    Icon(
+                        imageVector = VoltIcons.Edit,
+                        contentDescription = "Renommer ${ch.name}",
+                        tint = VoltColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 Switch(checked = isOn, onCheckedChange = { toggle() }, colors = switchColors)
             }
         }
+    }
+
+    renamingChannel?.let { ch ->
+        RenameChannelDialog(
+            currentName = ch.name,
+            channelDpId = ch.dpId,
+            onConfirm = { newName ->
+                onRenameChannel(ch.dpId, newName)
+                renamingChannel = null
+            },
+            onDismiss = { renamingChannel = null }
+        )
     }
 }
 

@@ -2,6 +2,7 @@ package com.voltlite.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -53,7 +55,8 @@ fun DeviceDetailScreen(
     onToggleAll: (Boolean) -> Unit,
     onSetCountdown: (Int) -> Unit,
     onControlShutter: (String) -> Unit,
-    onSetShutterPosition: (Int) -> Unit
+    onSetShutterPosition: (Int) -> Unit,
+    onRenameChannel: (Int, String) -> Unit = { _, _ -> }
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -75,48 +78,60 @@ fun DeviceDetailScreen(
             onRequestDelete = { showDeleteConfirm = true }
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            val errMsg = state.errorMessage
-            if (state.connectionState == ConnectionState.OFFLINE && !errMsg.isNullOrBlank()) {
-                Surface(shape = VoltShapes.Pill, color = VoltColors.Coral14) {
-                    Text(
-                        text = errMsg,
-                        color = VoltColors.AccentCoral,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                val errMsg = state.errorMessage
+                if (state.connectionState == ConnectionState.OFFLINE && !errMsg.isNullOrBlank()) {
+                    Surface(shape = VoltShapes.Pill, color = VoltColors.Coral14) {
+                        Text(
+                            text = errMsg,
+                            color = VoltColors.AccentCoral,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
-            }
 
-            when (config.type) {
-                DeviceType.SMART_PLUG -> {
-                    val primaryDp = config.primaryDpId()
-                    val onToggle = remember(onToggleChannel, primaryDp) { { onToggleChannel(primaryDp) } }
-                    SmartPlugDetailContent(state, onToggle, onSetCountdown)
+                when (config.type) {
+                    DeviceType.SMART_PLUG -> {
+                        val primaryDp = config.primaryDpId()
+                        val onToggle = remember(onToggleChannel, primaryDp) { { onToggleChannel(primaryDp) } }
+                        SmartPlugDetailContent(state, onToggle, onSetCountdown)
+                    }
+
+                    DeviceType.POWER_STRIP, DeviceType.WALL_SWITCH ->
+                        MultiChannelDetailContent(
+                            config = config,
+                            state = state,
+                            onToggleChannel = onToggleChannel,
+                            onToggleAll = onToggleAll,
+                            onRenameChannel = onRenameChannel
+                        )
+
+                    DeviceType.ROLLER_SHUTTER ->
+                        RollerShutterDetailContent(
+                            supportsPosition = config.shutterSupportsPosition,
+                            state = state,
+                            onControl = onControlShutter,
+                            onSetPosition = onSetShutterPosition
+                        )
                 }
 
-                DeviceType.POWER_STRIP, DeviceType.WALL_SWITCH ->
-                    MultiChannelDetailContent(config, state, onToggleChannel, onToggleAll)
-
-                DeviceType.ROLLER_SHUTTER ->
-                    RollerShutterDetailContent(
-                        supportsPosition = config.shutterSupportsPosition,
-                        state = state,
-                        onControl = onControlShutter,
-                        onSetPosition = onSetShutterPosition
-                    )
+                if (config.ip.isNotBlank() || state.dps.isNotEmpty()) {
+                    DeviceInfoFooter(config.ip, config.protocolVersion.code, state.dps)
+                }
+                Spacer(Modifier.height(24.dp))
             }
-
-            if (config.ip.isNotBlank() || state.dps.isNotEmpty()) {
-                DeviceInfoFooter(config.ip, config.protocolVersion.code, state.dps)
-            }
-            Spacer(Modifier.height(24.dp))
         }
     }
 

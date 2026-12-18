@@ -78,7 +78,7 @@ internal const val SHUTTER_CMD_OPEN = "open"
 internal const val SHUTTER_CMD_STOP = "stop"
 internal const val SHUTTER_CMD_CLOSE = "close"
 
-private const val COLOR_ANIM_MS = 100
+private const val COLOR_ANIM_MS = 130
 private const val PRESS_SCALE = 0.96f
 private const val DEFAULT_PRIMARY_DP = 1
 
@@ -139,6 +139,7 @@ internal fun HeaderCircleButton(
     containerColor: Color,
     iconTint: Color,
     border: BorderStroke? = VoltBorders.Default,
+    badgeColor: Color? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -155,6 +156,16 @@ internal fun HeaderCircleButton(
                 tint = iconTint,
                 modifier = Modifier.size(20.dp)
             )
+            if (badgeColor != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 7.dp, end = 7.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(badgeColor)
+                )
+            }
         }
     }
 }

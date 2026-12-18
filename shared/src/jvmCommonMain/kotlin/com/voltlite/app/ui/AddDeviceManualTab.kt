@@ -2,6 +2,7 @@ package com.voltlite.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -22,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +47,8 @@ private const val FALLBACK_ROOM = "Maison"
 private const val PRESET_NUMERIC = "123"
 private const val PRESET_OPEN = "open"
 private const val PRESET_ON_OFF = "onoff"
+private const val MAX_STRIP_CHANNELS = 6
+private const val MAX_SWITCH_CHANNELS = 4
 
 private val ShutterPresetOptions = listOf(
     PRESET_NUMERIC to "1 / 3 / 2",
@@ -67,7 +72,17 @@ internal class ManualFormState(existing: DeviceConfig?) {
     var deviceId by mutableStateOf(existing?.deviceId ?: "")
     var localKey by mutableStateOf(existing?.localKey ?: "")
     var protocol by mutableStateOf(existing?.protocolVersion ?: TuyaProtocolVersion.V3_3)
-    var channelCount by mutableIntStateOf(existing?.channels?.size?.coerceIn(1, 4) ?: 1)
+    var channelCount by mutableIntStateOf(
+        existing?.channels?.size?.coerceIn(1, MAX_STRIP_CHANNELS) ?: 1
+    )
+    val channelNames = mutableStateListOf<String>().apply {
+        val initial = existing?.channels?.map { it.name }.orEmpty()
+        if (initial.isNotEmpty()) {
+            addAll(initial)
+        } else {
+            add("Prise 1")
+        }
+    }
     var shutterPreset by mutableStateOf(
         when {
             existing?.shutterOpenValue == "1" -> PRESET_NUMERIC
@@ -78,6 +93,33 @@ internal class ManualFormState(existing: DeviceConfig?) {
     var supportsPosition by mutableStateOf(existing?.shutterSupportsPosition ?: false)
     var showHelp by mutableStateOf(false)
     var formError by mutableStateOf<String?>(null)
+
+    fun maxChannelsForType(): Int = when (type) {
+        DeviceType.POWER_STRIP -> MAX_STRIP_CHANNELS
+        DeviceType.WALL_SWITCH -> MAX_SWITCH_CHANNELS
+        else -> 1
+    }
+
+    private fun defaultChannelLabel(index: Int): String =
+        if (type == DeviceType.WALL_SWITCH) "Canal ${index + 1}" else "Prise ${index + 1}"
+
+    private fun syncChannelNames(targetCount: Int) {
+        while (channelNames.size < targetCount) {
+            channelNames.add(defaultChannelLabel(channelNames.size))
+        }
+    }
+
+    fun updateChannelCount(nextCount: Int) {
+        val clamped = nextCount.coerceIn(1, maxChannelsForType())
+        channelCount = clamped
+        syncChannelNames(clamped)
+    }
+
+    fun updateChannelName(index: Int, value: String) {
+        if (index in channelNames.indices && value.length <= MAX_CHANNEL_NAME_LENGTH) {
+            channelNames[index] = value
+        }
+    }
 
     fun prefillFromDiscovery(found: DiscoveredTuyaDevice) {
         ip = found.ip
@@ -93,6 +135,9 @@ internal class ManualFormState(existing: DeviceConfig?) {
             DeviceType.POWER_STRIP -> 4
             DeviceType.WALL_SWITCH -> 2
             DeviceType.ROLLER_SHUTTER -> 0
+        }
+        if (channelCount > 0) {
+            syncChannelNames(channelCount)
         }
     }
 
@@ -111,8 +156,17 @@ internal class ManualFormState(existing: DeviceConfig?) {
         val channels = if (type == DeviceType.ROLLER_SHUTTER) {
             emptyList()
         } else {
-            (1..channelCount.coerceAtLeast(1)).map { idx ->
-                existing?.channels?.getOrNull(idx - 1) ?: ChannelConfig(idx, "Prise $idx")
+            val count = channelCount.coerceAtLeast(1)
+            (0 until count).map { idx ->
+                val customName = channelNames.getOrNull(idx)?.trim().orEmpty()
+                    .ifBlank { defaultChannelLabel(idx) }
+                val existingCh = existing?.channels?.getOrNull(idx)
+                if (existingCh != null) {
+                    existingCh.copy(name = customName)
+                } else {
+                    val dpId = idx + 1
+                    ChannelConfig(dpId = dpId, name = customName, commandCode = "switch_$dpId")
+                }
             }
         }
         val base = existing ?: DeviceConfig(
@@ -267,6 +321,10 @@ internal fun ManualDeviceForm(
         }
     }
 
+    if (form.type == DeviceType.POWER_STRIP || form.type == DeviceType.WALL_SWITCH) {
+        ChannelsConfigCard(form = form)
+    }
+
     VoltTextField(value = form.ip, onValueChange = { form.ip = it }, label = "Adresse IP locale (optionnel — détection auto)")
     VoltTextField(value = form.deviceId, onValueChange = { form.deviceId = it }, label = "Device ID (gwId)")
     VoltTextField(value = form.localKey, onValueChange = { form.localKey = it }, label = "Local Key (optionnel si importé via Smart Life)")
@@ -344,11 +402,107 @@ internal fun ManualDeviceForm(
             }
             AnimatedVisibility(visible = form.showHelp) {
                 Text(
-                    text = "Utilisez l'onglet « Import » (QR Code Smart Life / Tuya Smart) pour importer automatiquement vos appareils et leurs Local Keys sans saisie manuelle.",
+                    text = "Utilisez l'onglet « Importer » (QR Code Smart Life / Tuya Smart) pour importer automatiquement vos appareils et leurs Local Keys sans saisie manuelle.",
                     fontSize = 12.sp,
                     color = VoltColors.TextSecondary,
                     modifier = Modifier.padding(top = 8.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelsConfigCard(form: ManualFormState) {
+    val isStrip = form.type == DeviceType.POWER_STRIP
+    val maxCount = form.maxChannelsForType()
+    val title = if (isStrip) "Prises de la multiprise" else "Canaux de l'interrupteur"
+    val itemPrefix = if (isStrip) "Prise" else "Canal"
+
+    Surface(
+        shape = VoltShapes.Card18,
+        color = VoltColors.Surface,
+        border = VoltBorders.Default,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = "Ajustez le nombre et personnalisez chaque nom",
+                        fontSize = 11.5.sp,
+                        color = VoltColors.TextSecondary
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val canDec = form.channelCount > 1
+                    val canInc = form.channelCount < maxCount
+                    Surface(
+                        onClick = { form.updateChannelCount(form.channelCount - 1) },
+                        enabled = canDec,
+                        shape = CircleShape,
+                        color = VoltColors.SurfaceElevated,
+                        border = VoltBorders.Default,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = VoltIcons.Remove,
+                                contentDescription = "Retirer une prise",
+                                tint = if (canDec) VoltColors.TextPrimary else VoltColors.TextSecondary40,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${form.channelCount}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = VoltColors.AccentAmber
+                    )
+                    Surface(
+                        onClick = { form.updateChannelCount(form.channelCount + 1) },
+                        enabled = canInc,
+                        shape = CircleShape,
+                        color = VoltColors.SurfaceElevated,
+                        border = VoltBorders.Default,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = VoltIcons.Add,
+                                contentDescription = "Ajouter une prise",
+                                tint = if (canInc) VoltColors.TextPrimary else VoltColors.TextSecondary40,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isStrip || form.channelCount >= 2) {
+                for (idx in 0 until form.channelCount) {
+                    val currentValue = form.channelNames.getOrElse(idx) { "$itemPrefix ${idx + 1}" }
+                    VoltTextField(
+                        value = currentValue,
+                        onValueChange = { form.updateChannelName(idx, it) },
+                        label = "Nom — $itemPrefix ${idx + 1} (DP ${idx + 1})"
+                    )
+                }
             }
         }
     }
