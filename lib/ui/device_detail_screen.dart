@@ -601,45 +601,46 @@ class _ShutterDetailSectionState extends State<_ShutterDetailSection> {
           ),
         ),
         const SizedBox(height: 18),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: VoltColors.cyan18,
-                  foregroundColor: VoltColors.accentCyan,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
+        Container(
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            color: VoltColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: VoltColors.border),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: _DetailShutterButton(
+                  icon: Icons.keyboard_arrow_up_rounded,
+                  label: 'Ouvrir',
+                  emphasized: true,
+                  active: widget.state.shutterMoving == ShutterDirection.opening,
+                  onTap: () => widget.onAction('open'),
                 ),
-                onPressed: () => widget.onAction('open'),
-                icon: const Icon(Icons.keyboard_arrow_up_rounded),
-                label: const Text('Ouvrir'),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _DetailShutterButton(
+                  icon: Icons.stop_rounded,
+                  label: 'Stop',
+                  emphasized: false,
+                  active: false,
+                  onTap: () => widget.onAction('stop'),
                 ),
-                onPressed: () => widget.onAction('stop'),
-                icon: const Icon(Icons.stop_rounded),
-                label: const Text('Stop'),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: VoltColors.cyan18,
-                  foregroundColor: VoltColors.accentCyan,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _DetailShutterButton(
+                  icon: Icons.keyboard_arrow_down_rounded,
+                  label: 'Fermer',
+                  emphasized: true,
+                  active: widget.state.shutterMoving == ShutterDirection.closing,
+                  onTap: () => widget.onAction('close'),
                 ),
-                onPressed: () => widget.onAction('close'),
-                icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                label: const Text('Fermer'),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         if (widget.config.shutterSupportsPosition) ...[
           const SizedBox(height: 18),
@@ -771,6 +772,70 @@ class _TechnicalInfoCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DetailShutterButton extends StatelessWidget {
+  const _DetailShutterButton({
+    required this.icon,
+    required this.label,
+    required this.emphasized,
+    required this.active,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool emphasized;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = active || emphasized ? VoltColors.cyan18 : VoltColors.background;
+    final fg = active || emphasized
+        ? VoltColors.accentCyan
+        : VoltColors.textPrimary;
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 58),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: active
+                  ? VoltColors.accentCyan
+                  : (emphasized ? VoltColors.cyan40 : VoltColors.border),
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 22, color: fg),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

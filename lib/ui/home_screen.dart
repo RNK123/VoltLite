@@ -163,7 +163,7 @@ class _HomeTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
       child: Row(
         children: [
           Container(
@@ -578,62 +578,58 @@ class _RoomFilterRow extends StatelessWidget {
   final String? selectedRoom;
   final void Function(String?) onSelectRoom;
 
+  Widget _buildChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        showCheckmark: false,
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        label: Text(
+          label,
+          style: TextStyle(
+            color: selected ? VoltColors.accentAmber : VoltColors.textPrimary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        selected: selected,
+        onSelected: (_) => onTap(),
+        selectedColor: VoltColors.amber18,
+        backgroundColor: VoltColors.surface,
+        side: BorderSide(
+          color: selected ? VoltColors.amber50 : VoltColors.border,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(
       height: 44,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         children: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(
-                'Tous',
-                style: TextStyle(
-                  color: selectedRoom == null
-                      ? VoltColors.accentAmber
-                      : VoltColors.textPrimary,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              selected: selectedRoom == null,
-              onSelected: (_) => onSelectRoom(null),
-              selectedColor: VoltColors.amber18,
-              backgroundColor: VoltColors.surface,
-              side: BorderSide(
-                color: selectedRoom == null
-                    ? VoltColors.amber50
-                    : VoltColors.border,
-              ),
-            ),
+          _buildChip(
+            label: 'Tous',
+            selected: selectedRoom == null,
+            onTap: () => onSelectRoom(null),
           ),
           for (final room in rooms)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                label: Text(
-                  room,
-                  style: TextStyle(
-                    color: selectedRoom == room
-                        ? VoltColors.accentAmber
-                        : VoltColors.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                selected: selectedRoom == room,
-                onSelected: (_) => onSelectRoom(room),
-                selectedColor: VoltColors.amber18,
-                backgroundColor: VoltColors.surface,
-                side: BorderSide(
-                  color: selectedRoom == room
-                      ? VoltColors.amber50
-                      : VoltColors.border,
-                ),
-              ),
+            _buildChip(
+              label: room,
+              selected: selectedRoom == room,
+              onTap: () => onSelectRoom(room),
             ),
         ],
       ),
@@ -656,14 +652,14 @@ class _ResponsiveBentoGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth - 40;
+        final width = constraints.maxWidth - 32;
         final cols = width < 640 ? 2 : (width <= 1020 ? 3 : 4);
         const gap = 12.0;
         final colWidth = (width - gap * (cols - 1)) / cols;
         final wideWidth = cols >= 2 ? (colWidth * 2 + gap) : width;
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
           child: Wrap(
             spacing: gap,
             runSpacing: gap,

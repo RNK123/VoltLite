@@ -238,6 +238,87 @@ void main() {
       expect(find.text('Renommer la prise'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('narrow mobile shutter buttons stay single-line and outlets fill 2-col grid',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final platform = _FakeVoltPlatform();
+      final vm = MainViewModel(platform, autoCheckUpdate: false);
+      addTearDown(vm.dispose);
+
+      vm.addOrUpdateDevice(
+        const DeviceConfig(
+          id: 'shutter-narrow',
+          name: 'Wi-Fi Curtian Switch',
+          room: 'Chambre',
+          type: DeviceType.rollerShutter,
+          ip: '192.168.1.30',
+          deviceId: 'dev-shutter',
+        ),
+      );
+      vm.addOrUpdateDevice(
+        const DeviceConfig(
+          id: 'strip-narrow',
+          name: 'Multiprises bureau',
+          room: 'Ma "Maison"',
+          type: DeviceType.powerStrip,
+          ip: '192.168.1.31',
+          deviceId: 'dev-strip',
+          channels: [
+            ChannelConfig(dpId: 1, name: 'Principal'),
+            ChannelConfig(dpId: 2, name: 'Canal 2'),
+            ChannelConfig(dpId: 3, name: 'Canal 3'),
+            ChannelConfig(dpId: 4, name: 'Canal 4'),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: HomeScreen(
+            viewModel: vm,
+            onOpenDevice: (_) {},
+            onAddDevice: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Shutter button labels stay single-line with equal heights.
+      final ouvrirSize = tester.getSize(find.text('Ouvrir'));
+      final stopSize = tester.getSize(find.text('Stop'));
+      final fermerSize = tester.getSize(find.text('Fermer'));
+      expect(ouvrirSize.height, closeTo(stopSize.height, 1.0));
+      expect(fermerSize.height, closeTo(stopSize.height, 1.0));
+
+      // Power strip channels form a balanced 2x2 grid (rows aligned, equal tile widths).
+      final c1 = tester.getRect(find.ancestor(
+        of: find.text('Principal'),
+        matching: find.byType(InkWell),
+      ).first);
+      final c2 = tester.getRect(find.ancestor(
+        of: find.text('Canal 2'),
+        matching: find.byType(InkWell),
+      ).first);
+      final c3 = tester.getRect(find.ancestor(
+        of: find.text('Canal 3'),
+        matching: find.byType(InkWell),
+      ).first);
+      final c4 = tester.getRect(find.ancestor(
+        of: find.text('Canal 4'),
+        matching: find.byType(InkWell),
+      ).first);
+      expect(c1.width, closeTo(c2.width, 1.0));
+      expect(c3.width, closeTo(c4.width, 1.0));
+      expect(c1.top, closeTo(c2.top, 1.0));
+      expect(c3.top, closeTo(c4.top, 1.0));
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('VoltTheme & Core regression tests', () {

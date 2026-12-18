@@ -87,12 +87,14 @@ class _BentoCardShell extends StatelessWidget {
     required this.onTap,
     required this.child,
     this.activeBorderColor = VoltColors.borderActive,
+    this.padding = const EdgeInsets.all(16),
   });
 
   final bool isActive;
   final VoidCallback onTap;
   final Widget child;
   final Color activeBorderColor;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
@@ -114,7 +116,7 @@ class _BentoCardShell extends StatelessWidget {
           onTap: onTap,
           hoverColor: VoltColors.surfaceCardHover.withValues(alpha: 0.35),
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: padding,
             child: child,
           ),
         ),
@@ -147,6 +149,7 @@ class _CompactDeviceBentoCard extends StatelessWidget {
     return _BentoCardShell(
       isActive: isOn,
       onTap: onOpen,
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -171,8 +174,8 @@ class _CompactDeviceBentoCard extends StatelessWidget {
                 customBorder: const CircleBorder(),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
-                  width: 50,
-                  height: 50,
+                  width: 46,
+                  height: 46,
                   decoration: BoxDecoration(
                     color: isOn ? VoltColors.accentAmber : VoltColors.background,
                     shape: BoxShape.circle,
@@ -182,14 +185,14 @@ class _CompactDeviceBentoCard extends StatelessWidget {
                   ),
                   child: Icon(
                     Icons.power_settings_new_rounded,
-                    size: 24,
+                    size: 22,
                     color: isOn ? VoltColors.background : VoltColors.textSecondary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Text(
             config.name,
             maxLines: 1,
@@ -203,30 +206,22 @@ class _CompactDeviceBentoCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 12.5),
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  statusText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: isOn
-                        ? VoltColors.accentAmber
-                        : VoltColors.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              ConnectionBadge(
-                state: state.connectionState,
-                latencyMs: state.latencyMs,
-              ),
-            ],
+          const SizedBox(height: 10),
+          Text(
+            statusText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: isOn ? VoltColors.accentAmber : VoltColors.textSecondary,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 6),
+          ConnectionBadge(
+            state: state.connectionState,
+            latencyMs: state.latencyMs,
           ),
         ],
       ),
@@ -258,8 +253,8 @@ class _PowerStripBentoCard extends StatelessWidget {
         .where((ch) => state.channelStates[ch.dpId] ?? false)
         .length;
     final unit = config.type == DeviceType.powerStrip
-        ? 'prises actives'
-        : 'canaux actifs';
+        ? (activeCount > 1 ? 'prises actives' : 'prise active')
+        : (activeCount > 1 ? 'canaux actifs' : 'canal actif');
 
     return _BentoCardShell(
       isActive: isAnyOn,
@@ -295,8 +290,9 @@ class _PowerStripBentoCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
+                    const SizedBox(height: 2),
                     Text(
-                      '${config.room} • $activeCount/${config.channels.length} $unit',
+                      config.room,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context)
@@ -307,12 +303,7 @@ class _PowerStripBentoCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              ConnectionBadge(
-                state: state.connectionState,
-                latencyMs: state.latencyMs,
-              ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Tooltip(
                 message: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
                 child: Semantics(
@@ -323,8 +314,8 @@ class _PowerStripBentoCard extends StatelessWidget {
                     customBorder: const CircleBorder(),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 160),
-                      width: 48,
-                      height: 48,
+                      width: 46,
+                      height: 46,
                       decoration: BoxDecoration(
                         color:
                             isAnyOn ? VoltColors.accentAmber : VoltColors.background,
@@ -335,7 +326,7 @@ class _PowerStripBentoCard extends StatelessWidget {
                       ),
                       child: Icon(
                         Icons.power_settings_new_rounded,
-                        size: 24,
+                        size: 23,
                         color: isAnyOn
                             ? VoltColors.background
                             : VoltColors.textSecondary,
@@ -346,18 +337,66 @@ class _PowerStripBentoCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
+          const SizedBox(height: 12),
+          Row(
             children: [
-              for (final ch in config.channels)
-                _OutletChip(
-                  channel: ch,
-                  isOn: state.channelStates[ch.dpId] ?? false,
-                  onTap: () => onToggleChannel(ch.dpId),
-                  onRename: () => onRenameChannel(ch),
+              ConnectionBadge(
+                state: state.connectionState,
+                latencyMs: state.latencyMs,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$activeCount/${config.channels.length} $unit',
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: activeCount > 0
+                        ? VoltColors.accentAmber
+                        : VoltColors.textSecondary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Column(
+            children: [
+              for (var i = 0; i < config.channels.length; i += 2) ...[
+                if (i > 0) const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _OutletChip(
+                        channel: config.channels[i],
+                        isOn: state.channelStates[config.channels[i].dpId] ??
+                            false,
+                        onTap: () => onToggleChannel(config.channels[i].dpId),
+                        onRename: () => onRenameChannel(config.channels[i]),
+                      ),
+                    ),
+                    if (i + 1 < config.channels.length) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _OutletChip(
+                          channel: config.channels[i + 1],
+                          isOn: state.channelStates[
+                                  config.channels[i + 1].dpId] ??
+                              false,
+                          onTap: () =>
+                              onToggleChannel(config.channels[i + 1].dpId),
+                          onRename: () =>
+                              onRenameChannel(config.channels[i + 1]),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
             ],
           ),
         ],
@@ -383,40 +422,51 @@ class _OutletChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: isOn ? VoltColors.amber16 : VoltColors.background,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(13),
       child: InkWell(
         onTap: onTap,
         onLongPress: onRename,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(13),
         child: Container(
-          constraints: const BoxConstraints(minHeight: 46),
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(13),
             border: Border.all(
               color: isOn ? VoltColors.amber50 : VoltColors.border,
             ),
           ),
           child: Row(
-            mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 9.5,
-                height: 9.5,
+                width: 8.5,
+                height: 8.5,
                 decoration: BoxDecoration(
                   color:
                       isOn ? VoltColors.accentAmber : VoltColors.textSecondary,
                   shape: BoxShape.circle,
+                  boxShadow: isOn
+                      ? const [
+                          BoxShadow(
+                            color: VoltColors.amber50,
+                            blurRadius: 6,
+                          ),
+                        ]
+                      : null,
                 ),
               ),
               const SizedBox(width: 9),
-              Text(
-                channel.name,
-                style: TextStyle(
-                  color:
-                      isOn ? VoltColors.textPrimary : VoltColors.textSecondary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+              Expanded(
+                child: Text(
+                  channel.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color:
+                        isOn ? VoltColors.textPrimary : VoltColors.textSecondary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -444,6 +494,9 @@ class _RollerShutterBentoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final moving = state.shutterMoving != ShutterDirection.idle;
     final pct = state.shutterPosition.clamp(0, 100);
+    final statusLabel = config.shutterSupportsPosition
+        ? 'Ouvert à $pct % • ${shutterDirectionLabel(state.shutterMoving)}'
+        : shutterDirectionLabel(state.shutterMoving);
 
     return _BentoCardShell(
       isActive: moving || pct > 0,
@@ -478,10 +531,9 @@ class _RollerShutterBentoCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
+                    const SizedBox(height: 2),
                     Text(
-                      config.shutterSupportsPosition
-                          ? '${config.room} • Ouvert à $pct % • ${shutterDirectionLabel(state.shutterMoving)}'
-                          : '${config.room} • ${shutterDirectionLabel(state.shutterMoving)}',
+                      config.room,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context)
@@ -492,20 +544,41 @@ class _RollerShutterBentoCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
               ConnectionBadge(
                 state: state.connectionState,
                 latencyMs: state.latencyMs,
               ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  statusLabel,
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: moving
+                        ? VoltColors.accentCyan
+                        : VoltColors.textSecondary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
             ],
           ),
           if (config.shutterSupportsPosition) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             ClipRRect(
               borderRadius: BorderRadius.circular(999),
               child: LinearProgressIndicator(
                 value: pct / 100.0,
-                minHeight: 6,
+                minHeight: 5,
                 backgroundColor: VoltColors.background,
                 valueColor:
                     const AlwaysStoppedAnimation<Color>(VoltColors.accentCyan),
@@ -513,35 +586,43 @@ class _RollerShutterBentoCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _ShutterActionButton(
-                  icon: Icons.keyboard_arrow_up_rounded,
-                  label: 'Ouvrir',
-                  active: state.shutterMoving == ShutterDirection.opening,
-                  onTap: () => onAction('open'),
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: VoltColors.background,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: VoltColors.border),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _ShutterActionButton(
+                    icon: Icons.keyboard_arrow_up_rounded,
+                    label: 'Ouvrir',
+                    active: state.shutterMoving == ShutterDirection.opening,
+                    onTap: () => onAction('open'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _ShutterActionButton(
-                  icon: Icons.stop_rounded,
-                  label: 'Stop',
-                  active: false,
-                  onTap: () => onAction('stop'),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: _ShutterActionButton(
+                    icon: Icons.stop_rounded,
+                    label: 'Stop',
+                    active: false,
+                    onTap: () => onAction('stop'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _ShutterActionButton(
-                  icon: Icons.keyboard_arrow_down_rounded,
-                  label: 'Fermer',
-                  active: state.shutterMoving == ShutterDirection.closing,
-                  onTap: () => onAction('close'),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: _ShutterActionButton(
+                    icon: Icons.keyboard_arrow_down_rounded,
+                    label: 'Fermer',
+                    active: state.shutterMoving == ShutterDirection.closing,
+                    onTap: () => onAction('close'),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -564,21 +645,44 @@ class _ShutterActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return OutlinedButton.icon(
-      onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        backgroundColor: active ? VoltColors.cyan18 : VoltColors.background,
-        foregroundColor:
-            active ? VoltColors.accentCyan : VoltColors.textPrimary,
-        side: BorderSide(
-          color: active ? VoltColors.accentCyan : VoltColors.border,
+    final fg = active ? VoltColors.accentCyan : VoltColors.textPrimary;
+    return Material(
+      color: active ? VoltColors.cyan18 : VoltColors.surface,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: active ? VoltColors.accentCyan : Colors.transparent,
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 21, color: fg),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-        minimumSize: const Size(0, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      icon: Icon(icon, size: 21),
-      label: Text(label, style: const TextStyle(fontSize: 14)),
     );
   }
 }
