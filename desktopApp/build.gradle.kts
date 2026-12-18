@@ -18,13 +18,42 @@ dependencies {
     implementation(compose.desktop.currentOs)
 }
 
-val appVersion = (project.findProperty("appVersionName") ?: "1.0.0").toString()
+val fullAppVersion = (project.findProperty("appVersionName") ?: "1.0.0").toString().ifBlank { "1.0.0" }
+val appVersion = fullAppVersion
     .substringBefore('-')
     .ifBlank { "1.0.0" }
+
+val generateVersionResource by tasks.registering {
+    val outputDir = layout.buildDirectory.dir("generated/resources/voltliteVersion")
+    val versionText = fullAppVersion
+    inputs.property("appVersion", versionText)
+    outputs.dir(outputDir)
+    doLast {
+        val outFile = outputDir.get().file("voltlite-version.txt").asFile
+        outFile.parentFile.mkdirs()
+        outFile.writeText(versionText)
+    }
+}
+
+sourceSets {
+    main {
+        resources.srcDir(generateVersionResource.map { it.outputs.files.singleFile })
+    }
+}
+
+tasks.withType<Jar>().configureEach {
+    manifest {
+        attributes(
+            "Implementation-Title" to "VoltLite",
+            "Implementation-Version" to fullAppVersion
+        )
+    }
+}
 
 compose.desktop {
     application {
         mainClass = "com.voltlite.desktop.MainKt"
+        jvmArgs("-Dvoltlite.version=$fullAppVersion")
 
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)

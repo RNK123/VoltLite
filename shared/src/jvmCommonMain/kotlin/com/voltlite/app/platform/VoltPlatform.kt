@@ -18,8 +18,10 @@ interface KeyValueStore {
 
 interface VoltPlatform {
     val isDesktop: Boolean
+    val appVersion: String
     val store: KeyValueStore
     val logDir: File
+    val updateCacheDir: File
     fun setLowLatencyWifiWanted(wanted: Boolean)
     fun markWifiLockReleased()
     fun applyWifiLockState()
@@ -29,6 +31,8 @@ interface VoltPlatform {
     suspend fun detectPreferredCompanionApp(): CompanionApp
     fun openCompanionApp(app: CompanionApp): Boolean
     suspend fun saveQrAndOpenCompanionApp(content: String, app: CompanionApp): Boolean
+    suspend fun installDownloadedUpdate(file: File, releaseTag: String): Result<String>
+    fun openUrl(url: String): Boolean
 
     companion object {
         const val DEFAULT_QR_SIZE_PX = 512

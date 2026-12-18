@@ -48,6 +48,9 @@ kotlin {
 
         val androidMain by getting {
             dependsOn(jvmCommonMain)
+            dependencies {
+                implementation("androidx.core:core:1.15.0")
+            }
         }
 
         val desktopMain by getting {

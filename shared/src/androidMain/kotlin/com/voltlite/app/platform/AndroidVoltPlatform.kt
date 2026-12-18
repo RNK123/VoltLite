@@ -4,16 +4,22 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.FileProvider
 import com.voltlite.app.ui.CompanionApp
+import com.voltlite.app.update.InstallPermissionRequiredException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,8 +41,26 @@ class AndroidVoltPlatform(
 
     override val isDesktop: Boolean = false
 
+    override val appVersion: String by lazy {
+        runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.packageManager.getPackageInfo(
+                    appContext.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            }
+            info.versionName?.takeIf { it.isNotBlank() } ?: "1.0.0"
+        }.getOrDefault("1.0.0")
+    }
+
     override val logDir: File
         get() = appContext.filesDir
+
+    override val updateCacheDir: File
+        get() = File(appContext.cacheDir, "updates").apply { mkdirs() }
 
     override val store: KeyValueStore = object : KeyValueStore {
         override fun getString(key: String): String? = prefs.getString(key, null)
@@ -122,6 +146,46 @@ class AndroidVoltPlatform(
             openCompanionApp(app)
         }
     }
+
+    override suspend fun installDownloadedUpdate(file: File, releaseTag: String): Result<String> =
+        withContext(Dispatchers.Main.immediate) {
+            runCatching {
+                if (!file.exists()) {
+                    error("Fichier APK introuvable.")
+                }
+                if (!appContext.packageManager.canRequestPackageInstalls()) {
+                    val settingsIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${appContext.packageName}")
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    appContext.startActivity(settingsIntent)
+                    throw InstallPermissionRequiredException(
+                        "Autorisez l'installation d'applications inconnues pour VoltLite dans les paramètres Android, puis appuyez de nouveau sur « Installer »."
+                    )
+                }
+                val uri = FileProvider.getUriForFile(
+                    appContext,
+                    "${appContext.packageName}.fileprovider",
+                    file
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(installIntent)
+                "Installateur Android ouvert pour VoltLite $releaseTag."
+            }
+        }
+
+    override fun openUrl(url: String): Boolean = runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        appContext.startActivity(intent)
+        true
+    }.getOrDefault(false)
 
     private companion object {
         const val PREFS_NAME = "voltlite_prefs"
