@@ -14,6 +14,7 @@ class PhoneSyncController {
 
   PhoneSyncServer? _server;
   int _generation = 0;
+  bool _disposed = false;
 
   bool get isActive => session.value != null;
 
@@ -21,25 +22,27 @@ class PhoneSyncController {
     required (int count, List<String> names) Function() infoProvider,
     required String Function() jsonProvider,
   }) async {
+    if (_disposed) return;
     final gen = ++_generation;
     final previous = _server;
     _server = null;
     error.value = null;
 
     await previous?.stop();
-    if (gen != _generation) return;
+    if (gen != _generation || _disposed) return;
 
     final next = PhoneSyncServer(
       infoProvider: infoProvider,
       jsonProvider: jsonProvider,
       onSynced: () {
+        if (gen != _generation || _disposed) return;
         final cur = session.value;
         if (cur != null) session.value = cur.copyWith(synced: true);
       },
       acquireMulticastLock: acquireMulticastLock,
     );
     final started = await next.start();
-    if (gen != _generation) {
+    if (gen != _generation || _disposed) {
       await next.stop();
       return;
     }
@@ -58,8 +61,23 @@ class PhoneSyncController {
     _generation++;
     final prev = _server;
     _server = null;
-    session.value = null;
-    error.value = null;
+    if (!_disposed) {
+      session.value = null;
+      error.value = null;
+    }
     await prev?.stop();
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _generation++;
+    final prev = _server;
+    _server = null;
+    if (prev != null) {
+      unawaited(prev.stop());
+    }
+    session.dispose();
+    error.dispose();
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../model/device_models.dart';
 import '../protocol/hybrid_device_controller.dart';
 import '../protocol/tuya_lan_discovery.dart';
+import '../util/diagnostic_log.dart';
 
 class LanIpResolver {
   LanIpResolver({
@@ -30,29 +31,47 @@ class LanIpResolver {
   final Map<String, int> _lastHealAttemptMs = {};
   Future<List<String>>? _inFlightPort6668Scan;
   StreamSubscription<DiscoveredTuyaDevice>? _scanSub;
+  bool _disposed = false;
 
   void startScan() {
-    if (_scanSub != null) return;
+    if (_disposed || _scanSub != null) return;
     discoveredDevices.value = const [];
     isScanning.value = true;
     _scanSub = TuyaLanDiscovery.discover(
       acquireMulticastLock: acquireMulticastLock,
     ).listen((found) {
+      if (_disposed) return;
       final list = discoveredDevices.value
           .where((d) => d.gwId != found.gwId)
           .toList()
         ..add(found);
       discoveredDevices.value = list;
-    }, onError: (_) {});
+    }, onError: (Object err, StackTrace stack) {
+      DiagnosticLog.recordError('WARN', 'lan_discovery', err, stack);
+    });
   }
 
   void stopScan() {
     unawaited(_scanSub?.cancel());
     _scanSub = null;
-    isScanning.value = false;
+    if (!_disposed) isScanning.value = false;
+  }
+
+  void pruneDevice(String deviceId) {
+    _lastHealAttemptMs.remove(deviceId);
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    unawaited(_scanSub?.cancel());
+    _scanSub = null;
+    discoveredDevices.dispose();
+    isScanning.dispose();
   }
 
   Future<void> resolveMissingIps() async {
+    if (_disposed) return;
     final missing = allDevices()
         .where((d) => !HybridDeviceController.isPrivateLanIp(d.ip))
         .toList();
@@ -67,23 +86,29 @@ class LanIpResolver {
     final completer = Completer<void>();
     final sub = TuyaLanDiscovery.discover(
       acquireMulticastLock: acquireMulticastLock,
-    ).listen((found) {
-      final configId = missingIdByGwId.remove(found.gwId);
-      if (configId != null && remainingIds.remove(configId)) {
-        final current = findDevice(configId);
-        if (current != null) {
-          onDeviceResolved(
-            current.copyWith(
-              ip: found.ip,
-              protocolVersion: TuyaProtocolVersion.fromCode(found.version),
-            ),
-          );
+    ).listen(
+      (found) {
+        final configId = missingIdByGwId.remove(found.gwId);
+        if (configId != null && remainingIds.remove(configId)) {
+          final current = findDevice(configId);
+          if (current != null && !_disposed) {
+            onDeviceResolved(
+              current.copyWith(
+                ip: found.ip,
+                protocolVersion: TuyaProtocolVersion.fromCode(found.version),
+              ),
+            );
+          }
+          if (remainingIds.isEmpty && !completer.isCompleted) {
+            completer.complete();
+          }
         }
-        if (remainingIds.isEmpty && !completer.isCompleted) {
-          completer.complete();
-        }
-      }
-    });
+      },
+      onError: (Object err, StackTrace stack) {
+        DiagnosticLog.recordError('WARN', 'lan_discovery', err, stack);
+        if (!completer.isCompleted) completer.complete();
+      },
+    );
 
     await Future.any([
       completer.future,
@@ -92,39 +117,63 @@ class LanIpResolver {
     await sub.cancel();
 
     // 2. Fallback: cryptographic TCP 6668 verification across LAN Tuya hosts
-    if (remainingIds.isNotEmpty) {
+    if (!_disposed && remainingIds.isNotEmpty) {
       final openHosts = await _sharedLanPort6668Scan();
-      for (final configId in remainingIds.toList()) {
+      if (_disposed || openHosts.isEmpty) return;
+      final unmatched = <DeviceConfig>[];
+      for (final configId in remainingIds) {
         final current = findDevice(configId);
-        if (current == null) continue;
-        final match = await _findMatchingHost(current, openHosts);
-        if (match != null) {
-          onDeviceResolved(
-            current.copyWith(ip: match.$1, protocolVersion: match.$2),
-          );
+        if (current != null && current.localKey.length >= _minLocalKeyLen) {
+          unmatched.add(current);
         }
       }
+      await _matchHostsToDevices(openHosts, unmatched);
     }
   }
 
   Future<void> healAll() async {
+    if (_disposed) return;
     _lastHealAttemptMs.clear();
     final devices = allDevices()
         .where((d) => d.localKey.length >= _minLocalKeyLen)
         .toList();
     if (devices.isEmpty) return;
     final openHosts = await _sharedLanPort6668Scan();
-    if (openHosts.isEmpty) return;
+    if (_disposed || openHosts.isEmpty) return;
+    await _matchHostsToDevices(openHosts, devices);
+  }
+
+  Future<void> _matchHostsToDevices(
+    List<String> openHosts,
+    List<DeviceConfig> candidates,
+  ) async {
+    if (openHosts.isEmpty || candidates.isEmpty) return;
+    final remaining = <String, DeviceConfig>{
+      for (final d in candidates) d.id: d,
+    };
     await Future.wait(
-      devices.map((dev) async {
-        final current = findDevice(dev.id);
-        if (current == null) return;
-        final match = await _findMatchingHost(current, openHosts);
-        if (match != null &&
-            (match.$1 != current.ip || match.$2 != current.protocolVersion)) {
-          onDeviceResolved(
-            current.copyWith(ip: match.$1, protocolVersion: match.$2),
+      openHosts.map((candidateIp) async {
+        for (final entry in remaining.values.toList()) {
+          if (_disposed) return;
+          if (!remaining.containsKey(entry.id)) continue;
+          final version = await TuyaLanDiscovery.verifyDeviceAtIp(
+            ip: candidateIp,
+            deviceId: entry.deviceId,
+            localKey: entry.localKey,
+            preferredVersion: entry.protocolVersion,
           );
+          if (version != null && remaining.remove(entry.id) != null) {
+            final current = findDevice(entry.id);
+            if (!_disposed &&
+                current != null &&
+                (candidateIp != current.ip ||
+                    version != current.protocolVersion)) {
+              onDeviceResolved(
+                current.copyWith(ip: candidateIp, protocolVersion: version),
+              );
+            }
+            break;
+          }
         }
       }),
     );

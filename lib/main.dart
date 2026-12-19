@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -24,6 +26,10 @@ Future<void> main() async {
       details.stack,
     );
     FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    DiagnosticLog.recordError('ERROR', 'platform', error, stack);
+    return true;
   };
 
   final viewModel = MainViewModel(platform);

@@ -3,11 +3,13 @@ import 'dart:convert';
 import '../model/device_models.dart';
 import '../platform/volt_platform.dart';
 import '../protocol/smart_life_importer.dart';
+import '../util/diagnostic_log.dart';
 
 class DeviceRepository {
   DeviceRepository(this._store);
 
   static const String _keyDevices = 'devices_json_v1';
+  static const String _keyDevicesCorruptBackup = 'devices_json_v1_corrupt_backup';
   static const String _keySmartLifeToken = 'smart_life_token_v1';
   static const String _keyLocalOnlyMode = 'local_only_mode_v1';
   static const String _demoIdPrefix = 'demo-';
@@ -30,7 +32,17 @@ class DeviceRepository {
     }
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
+      if (decoded is! List) {
+        DiagnosticLog.record(
+          'ERROR',
+          'device_repo',
+          'devices_json_v1 is not a JSON list; backing up raw payload',
+        );
+        _store.putString(_keyDevicesCorruptBackup, raw);
+        _cachedDevices = const [];
+        _cachedDevicesJson = null;
+        return const [];
+      }
       final list = decoded
           .whereType<Map>()
           .map((m) => DeviceConfig.fromJson(Map<String, dynamic>.from(m)))
@@ -44,7 +56,14 @@ class DeviceRepository {
       _cachedDevices = cleaned;
       _cachedDevicesJson = raw;
       return cleaned;
-    } catch (_) {
+    } catch (e, st) {
+      DiagnosticLog.recordError(
+        'ERROR',
+        'device_repo',
+        'Corrupted devices_json_v1; backing up raw payload: $e',
+        st,
+      );
+      _store.putString(_keyDevicesCorruptBackup, raw);
       _cachedDevices = const [];
       _cachedDevicesJson = null;
       return const [];

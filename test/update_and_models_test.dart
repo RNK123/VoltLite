@@ -8,6 +8,8 @@ import 'package:voltlite/model/device_models.dart';
 import 'package:voltlite/platform/volt_platform.dart';
 import 'package:voltlite/update/app_update_manager.dart';
 import 'package:voltlite/util/diagnostic_log.dart';
+import 'package:voltlite/viewmodel/lan_ip_resolver.dart';
+import 'package:voltlite/viewmodel/phone_sync_controller.dart';
 
 void main() {
   group('AppUpdateManager', () {
@@ -25,6 +27,16 @@ void main() {
       expect(
         AppUpdateManager.compareVersions('2.1.0', '2.0.9'),
         greaterThan(0),
+      );
+      expect(AppUpdateManager.compareVersions('2.0.0+1', '2.0.0+2'), 0);
+      expect(AppUpdateManager.compareVersions('v2.0.0+42', '2.0.0'), 0);
+      expect(
+        AppUpdateManager.compareVersions('2.0.0-beta.1+5', '2.0.0-beta.1+9'),
+        0,
+      );
+      expect(
+        AppUpdateManager.compareVersions('2.0.0-beta.1+5', '2.0.0+1'),
+        lessThan(0),
       );
     });
 
@@ -338,6 +350,74 @@ abcdef0123456789  *dist/VoltLite-2.0.0-linux-x86_64.tar.gz
       final recent = DiagnosticLog.readRecent(maxLines: 5, fileOverride: logFile);
       expect(recent.isNotEmpty, isTrue);
       expect(File('${logFile.path}.1').existsSync(), isTrue);
+    });
+
+    test('DeviceRuntimeState hashCode is invariant to map key insertion order',
+        () {
+      const a = DeviceRuntimeState(
+        connectionState: ConnectionState.connected,
+        dps: {1: true, 19: 120},
+        channelStates: {1: true, 2: false},
+        countdownSeconds: {1: 10, 2: 20},
+      );
+      const b = DeviceRuntimeState(
+        connectionState: ConnectionState.connected,
+        dps: {19: 120, 1: true},
+        channelStates: {2: false, 1: true},
+        countdownSeconds: {2: 20, 1: 10},
+      );
+      expect(a, equals(b));
+      expect(a.hashCode, equals(b.hashCode));
+    });
+
+    test('DeviceRepository backs up corrupted devices_json_v1', () {
+      const corrupt = '{not valid json';
+      final store = MemoryKeyValueStore()
+        ..putString('devices_json_v1', corrupt);
+      final repo = DeviceRepository(store);
+      final loaded = repo.loadDevices();
+      expect(loaded, isEmpty);
+      expect(store.getString('devices_json_v1_corrupt_backup'), corrupt);
+    });
+
+    test('AppUpdateManager.close is idempotent and guards state updates',
+        () async {
+      final platform = _FakeUpdatePlatform(version: '2.0.0');
+      final manager = AppUpdateManager(
+        platform: platform,
+        apiUrl: 'http://127.0.0.1:1/unreachable',
+      );
+      manager.close();
+      manager.close();
+      // Subsequent operations are safely ignored after close.
+      await manager.checkForUpdate(force: true);
+      manager.dismiss();
+      manager.skipVersion('2.1.0');
+      expect(platform.store.getString(AppUpdateManager.keySkippedVersion),
+          isNull);
+    });
+
+    test('LanIpResolver and PhoneSyncController dispose cleanly', () async {
+      final resolver = LanIpResolver(
+        acquireMulticastLock: () async => () {},
+        allDevices: () => const [],
+        findDevice: (_) => null,
+        onDeviceResolved: (_) {},
+      );
+      resolver.dispose();
+      resolver.dispose();
+      await resolver.resolveMissingIps();
+      await resolver.healAll();
+
+      final sync = PhoneSyncController(
+        acquireMulticastLock: () async => () {},
+      );
+      sync.dispose();
+      sync.dispose();
+      await sync.start(
+        infoProvider: () => (0, const []),
+        jsonProvider: () => '{"devices":[]}',
+      );
     });
   });
 }

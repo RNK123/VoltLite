@@ -13,6 +13,8 @@ import '../protocol/smart_life_importer.dart';
 import '../protocol/tuya_cloud_importer.dart';
 import '../protocol/tuya_local_client.dart';
 import '../update/app_update_manager.dart';
+import '../util/diagnostic_log.dart';
+import 'device_import_helpers.dart' as import_helpers;
 import 'lan_ip_resolver.dart';
 import 'phone_sync_controller.dart';
 
@@ -40,10 +42,6 @@ class MainViewModel extends ChangeNotifier {
   static const int maxChannelNameLength = 24;
   static const String _defaultImportRoom = 'Maison';
   static const Set<String> _numericShutterCodes = {'1', '2', '3'};
-  static final RegExp _genericChannelNameRegex = RegExp(
-    r'^(principal|canal\s*\d+|prise\s*\d+|switch\s*\d+|channel\s*\d+)$',
-    caseSensitive: false,
-  );
 
   final VoltPlatform platform;
   final DeviceRepository _repository;
@@ -69,6 +67,7 @@ class MainViewModel extends ChangeNotifier {
       ValueNotifier(const PhoneSyncIdle());
 
   Timer? _backgroundDisconnectTimer;
+  Timer? _updateStartupTimer;
   int _phoneSyncClientGen = 0;
 
   List<DeviceConfig> get devices => _devices;
@@ -105,16 +104,34 @@ class MainViewModel extends ChangeNotifier {
       _attachController(cfg, warmOnConnect: _isForeground);
     }
     if (loaded.any((d) => !HybridDeviceController.isPrivateLanIp(d.ip))) {
-      unawaited(_lanResolver.resolveMissingIps());
+      unawaited(
+        _lanResolver.resolveMissingIps().catchError(
+          (Object err, StackTrace st) =>
+              DiagnosticLog.recordError('WARN', 'lan_resolve', err, st),
+        ),
+      );
     }
     if (!_localOnlyMode && _smartLifeToken != null) {
-      unawaited(_syncDeviceStrategies());
+      unawaited(
+        _syncDeviceStrategies().catchError(
+          (Object err, StackTrace st) =>
+              DiagnosticLog.recordError('WARN', 'strategy_sync', err, st),
+        ),
+      );
     }
     if (autoCheckUpdate) {
-      Future<void>.delayed(
+      _updateStartupTimer = Timer(
         const Duration(milliseconds: _updateStartupDelayMs),
         () {
-          if (!_disposed) unawaited(_updateManager.checkForUpdate(force: false));
+          _updateStartupTimer = null;
+          if (!_disposed) {
+            unawaited(
+              _updateManager.checkForUpdate(force: false).catchError(
+                (Object err, StackTrace st) =>
+                    DiagnosticLog.recordError('WARN', 'update_check', err, st),
+              ),
+            );
+          }
         },
       );
     }
@@ -275,7 +292,8 @@ class MainViewModel extends ChangeNotifier {
     } else {
       updated.add(config);
     }
-    final shouldReconnect = _needsControllerReconnect(existing, config);
+    final shouldReconnect =
+        import_helpers.needsControllerReconnect(existing, config);
     _setDevices(updated);
     _repository.saveDevices(updated);
     if (shouldReconnect) _reattachController(config);
@@ -288,41 +306,26 @@ class MainViewModel extends ChangeNotifier {
     _smartLifeToken = tokenInfo;
     _repository.saveSmartLifeToken(tokenInfo);
 
-    final mutable = List<DeviceConfig>.of(_devices);
-    final indexById = <String, int>{
-      for (var i = 0; i < mutable.length; i++) mutable[i].id: i,
-    };
-    final changed = <DeviceConfig>[];
-
-    for (final item in imported) {
-      final existingIdx = indexById[item.id];
-      final existing = existingIdx != null ? mutable[existingIdx] : null;
-      final merged = mergeImportedDevice(
-        existing: existing,
-        id: item.id,
-        name: item.name,
-        defaultRoom: item.roomName,
-        category: item.category,
-        rawChannels: item.channels,
-        localKey: item.localKey,
-        lanIp: item.lanIp,
-      );
-      if (existingIdx != null) {
-        mutable[existingIdx] = merged;
-      } else {
-        indexById[merged.id] = mutable.length;
-        mutable.add(merged);
-      }
-      if (_needsControllerReconnect(existing, merged)) changed.add(merged);
-    }
-
-    _setDevices(mutable);
-    _repository.saveDevices(mutable);
-    for (final cfg in changed) {
+    final batch = import_helpers.mergeSmartLifeBatch(_devices, imported);
+    _setDevices(batch.devices);
+    _repository.saveDevices(batch.devices);
+    for (final cfg in batch.changed) {
       _reattachController(cfg);
     }
-    unawaited(_lanResolver.resolveMissingIps());
-    if (!_localOnlyMode) unawaited(_syncDeviceStrategies());
+    unawaited(
+      _lanResolver.resolveMissingIps().catchError(
+        (Object err, StackTrace st) =>
+            DiagnosticLog.recordError('WARN', 'lan_resolve', err, st),
+      ),
+    );
+    if (!_localOnlyMode) {
+      unawaited(
+        _syncDeviceStrategies().catchError(
+          (Object err, StackTrace st) =>
+              DiagnosticLog.recordError('WARN', 'strategy_sync', err, st),
+        ),
+      );
+    }
   }
 
   void importDeviceFromTuyaCloud(ImportedTuyaDeviceInfo info) {
@@ -439,6 +442,7 @@ class MainViewModel extends ChangeNotifier {
 
   void deleteDevice(String deviceId) {
     _detachController(deviceId);
+    _lanResolver.pruneDevice(deviceId);
     final updated = _devices.where((d) => d.id != deviceId).toList();
     _setDevices(updated);
     _repository.saveDevices(updated);
@@ -574,46 +578,20 @@ class MainViewModel extends ChangeNotifier {
 
   int _importDevicesFromJsonInternal(String rawJson) {
     final imported = PhoneSyncClient.parseExportedDevices(rawJson);
-    final mutable = List<DeviceConfig>.of(_devices);
-    final indexById = <String, int>{};
-    final indexByDevId = <String, int>{};
-    for (var i = 0; i < mutable.length; i++) {
-      indexById[mutable[i].id] = i;
-      if (mutable[i].deviceId.isNotEmpty) {
-        indexByDevId[mutable[i].deviceId] = i;
-      }
-    }
-    final toReconnect = <DeviceConfig>[];
-    for (final item in imported) {
-      final existingIdx = indexById[item.id] ??
-          (item.deviceId.isNotEmpty ? indexByDevId[item.deviceId] : null);
-      final existing = existingIdx != null ? mutable[existingIdx] : null;
-      final normalized = existing != null
-          ? item.copyWith(
-              id: existing.id,
-              ip: item.ip.isNotEmpty ? item.ip : existing.ip,
-            )
-          : item;
-      if (existingIdx != null) {
-        mutable[existingIdx] = normalized;
-      } else {
-        indexById[normalized.id] = mutable.length;
-        if (normalized.deviceId.isNotEmpty) {
-          indexByDevId[normalized.deviceId] = mutable.length;
-        }
-        mutable.add(normalized);
-      }
-      if (_needsControllerReconnect(existing, normalized)) {
-        toReconnect.add(normalized);
-      }
-    }
-    _setDevices(mutable);
-    _repository.saveDevices(mutable);
-    for (final cfg in toReconnect) {
+    final batch = import_helpers.mergeExportedDevicesBatch(_devices, imported);
+    _setDevices(batch.devices);
+    _repository.saveDevices(batch.devices);
+    for (final cfg in batch.toReconnect) {
       _reattachController(cfg);
     }
-    if (mutable.any((d) => !HybridDeviceController.isPrivateLanIp(d.ip))) {
-      unawaited(_lanResolver.resolveMissingIps());
+    if (batch.devices
+        .any((d) => !HybridDeviceController.isPrivateLanIp(d.ip))) {
+      unawaited(
+        _lanResolver.resolveMissingIps().catchError(
+          (Object err, StackTrace st) =>
+              DiagnosticLog.recordError('WARN', 'lan_resolve', err, st),
+        ),
+      );
     }
     return imported.length;
   }
@@ -652,7 +630,8 @@ class MainViewModel extends ChangeNotifier {
         _repository.saveSmartLifeToken(u);
         notifyListeners();
       });
-    } catch (_) {
+    } catch (e, st) {
+      DiagnosticLog.recordError('WARN', 'strategy_sync_token', e, st);
       return;
     }
     if (_disposed) return;
@@ -679,7 +658,9 @@ class MainViewModel extends ChangeNotifier {
             strategySynced: true,
           ),
         );
-      } catch (_) {}
+      } catch (e, st) {
+        DiagnosticLog.recordError('WARN', 'strategy_sync_device', e, st);
+      }
     }
   }
 
@@ -763,28 +744,12 @@ class MainViewModel extends ChangeNotifier {
     if (ctrl != null) {
       if (listener != null) ctrl.state.removeListener(listener);
       ctrl.releaseWarmSocket();
-      unawaited(ctrl.disconnect());
+      ctrl.dispose();
     }
   }
 
   static bool isGenericChannelName(String name) =>
-      name.trim().isEmpty || _genericChannelNameRegex.hasMatch(name.trim());
-
-  static bool _needsControllerReconnect(
-    DeviceConfig? existing,
-    DeviceConfig updated,
-  ) =>
-      existing == null ||
-      existing.ip != updated.ip ||
-      existing.deviceId != updated.deviceId ||
-      existing.localKey != updated.localKey ||
-      existing.protocolVersion != updated.protocolVersion ||
-      existing.type != updated.type ||
-      !listEquals(existing.channels, updated.channels) ||
-      existing.shutterControlDp != updated.shutterControlDp ||
-      existing.shutterOpenValue != updated.shutterOpenValue ||
-      existing.shutterCloseValue != updated.shutterCloseValue ||
-      existing.shutterStopValue != updated.shutterStopValue;
+      import_helpers.isGenericChannelName(name);
 
   static DeviceConfig mergeImportedDevice({
     required DeviceConfig? existing,
@@ -795,70 +760,30 @@ class MainViewModel extends ChangeNotifier {
     required List<ChannelConfig> rawChannels,
     required String localKey,
     required String lanIp,
-  }) {
-    final type = SmartLifeImporter.mapCategoryToDeviceType(
-      category,
-      rawChannels.map((c) => c.dpId).toList(),
-    );
-    final existingNamesByDp = {
-      if (existing != null)
-        for (final ch in existing.channels) ch.dpId: ch.name,
-    };
-    final channels = type == DeviceType.rollerShutter
-        ? const <ChannelConfig>[]
-        : rawChannels.map((ch) {
-            final existingName = existingNamesByDp[ch.dpId]?.trim();
-            String chosenName;
-            if (existingName != null &&
-                existingName.isNotEmpty &&
-                !isGenericChannelName(existingName)) {
-              chosenName = existingName;
-            } else if (existingName != null &&
-                existingName.isNotEmpty &&
-                isGenericChannelName(ch.name)) {
-              chosenName = existingName;
-            } else {
-              chosenName = ch.name;
-            }
-            return chosenName == ch.name ? ch : ch.copyWith(name: chosenName);
-          }).toList();
-
-    final base = existing ??
-        DeviceConfig(
-          id: id,
-          name: name,
-          room: defaultRoom,
-          type: type,
-          deviceId: id,
-        );
-    return base.copyWith(
-      name: name,
-      room: (existing != null && existing.room.trim().isNotEmpty)
-          ? existing.room
-          : defaultRoom,
-      type: type,
-      ip: lanIp.isNotEmpty ? lanIp : (existing?.ip ?? ''),
-      deviceId: id,
-      localKey: localKey,
-      channels: channels,
-    );
-  }
+  }) =>
+      import_helpers.mergeImportedDevice(
+        existing: existing,
+        id: id,
+        name: name,
+        defaultRoom: defaultRoom,
+        category: category,
+        rawChannels: rawChannels,
+        localKey: localKey,
+        lanIp: lanIp,
+      );
 
   @override
   void dispose() {
     _disposed = true;
     _backgroundDisconnectTimer?.cancel();
+    _updateStartupTimer?.cancel();
     _phoneSyncClientGen++;
-    _lanResolver.stopScan();
+    _lanResolver.dispose();
     _updateManager.close();
-    unawaited(_phoneSync.stop());
-    for (final entry in _controllers.entries.toList()) {
-      final listener = _controllerListeners.remove(entry.key);
-      if (listener != null) entry.value.state.removeListener(listener);
-      entry.value.releaseWarmSocket();
-      unawaited(entry.value.disconnect());
+    _phoneSync.dispose();
+    for (final id in _controllers.keys.toList()) {
+      _detachController(id);
     }
-    _controllers.clear();
     for (final n in _deviceStateNotifiers.values) {
       n.dispose();
     }

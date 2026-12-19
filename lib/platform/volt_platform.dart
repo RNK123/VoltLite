@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -119,6 +120,8 @@ abstract class VoltPlatform {
 class FileKeyValueStore implements KeyValueStore {
   FileKeyValueStore(this.file);
 
+  static int _tmpCounter = 0;
+
   final File file;
   Map<String, String>? _entries;
 
@@ -143,7 +146,7 @@ class FileKeyValueStore implements KeyValueStore {
     try {
       file.parent.createSync(recursive: true);
       final encoded = jsonEncode(map);
-      final tmp = File('${file.path}.tmp');
+      final tmp = File('${file.path}.$pid.${_tmpCounter++}.tmp');
       tmp.writeAsStringSync(encoded, flush: true);
       try {
         tmp.renameSync(file.path);
@@ -275,6 +278,17 @@ class LinuxVoltPlatform extends VoltPlatform {
   }
 
   @override
+  Future<void> initialize() async {
+    try {
+      final exeFile = File(Platform.resolvedExecutable);
+      final backupDir = Directory('${exeFile.parent.path}.old');
+      if (backupDir.existsSync() && _isAllowedInstallRoot(exeFile.parent)) {
+        backupDir.deleteSync(recursive: true);
+      }
+    } catch (_) {}
+  }
+
+  @override
   Future<String> installDownloadedUpdate(File file, String releaseTag) async {
     if (!file.existsSync()) {
       throw StateError('Archive de mise à jour introuvable.');
@@ -296,8 +310,8 @@ class LinuxVoltPlatform extends VoltPlatform {
 
     final exeFile = File(Platform.resolvedExecutable);
     final installDir = exeFile.parent;
-    final isWritableInstall = _isWritableDir(installDir) &&
-        exeFile.path.contains('/voltlite');
+    final isWritableInstall =
+        _isAllowedInstallRoot(installDir) && _isWritableDir(installDir);
 
     if (isWritableInstall) {
       final backupDir = Directory('${installDir.path}.old');
@@ -323,8 +337,8 @@ class LinuxVoltPlatform extends VoltPlatform {
         rethrow;
       }
 
+      // Defer backupDir deletion until next startup confirms launch succeeded.
       try {
-        backupDir.deleteSync(recursive: true);
         stageDir.deleteSync(recursive: true);
         file.deleteSync();
       } catch (_) {}
@@ -348,6 +362,22 @@ class LinuxVoltPlatform extends VoltPlatform {
         'Le dossier cible nécessite les droits administrateur. La commande a été copiée dans le presse-papiers :\n'
         '$cmd\n'
         'Puis redémarrez VoltLite.';
+  }
+
+  bool _isAllowedInstallRoot(Directory dir) {
+    final p = dir.path.replaceAll('\\', '/');
+    if (p.contains('/build/') ||
+        p.contains('/.dart_tool/') ||
+        p.contains('/flutter_tester')) {
+      return false;
+    }
+    final home = Platform.environment['HOME'];
+    if (p == '/usr/lib/voltlite' || p == '/opt/voltlite') return true;
+    if (home != null && home.isNotEmpty) {
+      final userRoot = '$home/.local/share/voltlite';
+      if (p == userRoot || p.startsWith('$userRoot/')) return true;
+    }
+    return false;
   }
 
   String _resolveLauncherExecutable(Directory installDir) {
@@ -470,12 +500,20 @@ class AndroidVoltPlatform extends VoltPlatform {
 
   @override
   void setLowLatencyWifiWanted(bool wanted) {
-    _channel.invokeMethod<void>('setLowLatencyWifiWanted', {'wanted': wanted});
+    unawaited(
+      _channel
+          .invokeMethod<void>('setLowLatencyWifiWanted', {'wanted': wanted})
+          .catchError((_) {}),
+    );
   }
 
   @override
   void markWifiLockReleased() {
-    _channel.invokeMethod<void>('setLowLatencyWifiWanted', {'wanted': false});
+    unawaited(
+      _channel
+          .invokeMethod<void>('setLowLatencyWifiWanted', {'wanted': false})
+          .catchError((_) {}),
+    );
   }
 
   @override
@@ -484,7 +522,11 @@ class AndroidVoltPlatform extends VoltPlatform {
       final id = await _channel.invokeMethod<int>('acquireMulticastLock');
       if (id == null) return () {};
       return () {
-        _channel.invokeMethod<void>('releaseMulticastLock', {'id': id});
+        unawaited(
+          _channel
+              .invokeMethod<void>('releaseMulticastLock', {'id': id})
+              .catchError((_) {}),
+        );
       };
     } catch (_) {
       return () {};
@@ -590,13 +632,21 @@ class _AndroidPrefsCache implements KeyValueStore {
   @override
   void putString(String key, String value) {
     _cache[key] = value;
-    _channel.invokeMethod<void>('prefsPutString', {'key': key, 'value': value});
+    unawaited(
+      _channel
+          .invokeMethod<void>('prefsPutString', {'key': key, 'value': value})
+          .catchError((_) {}),
+    );
   }
 
   @override
   void remove(String key) {
     _cache.remove(key);
-    _channel.invokeMethod<void>('prefsRemove', {'key': key});
+    unawaited(
+      _channel
+          .invokeMethod<void>('prefsRemove', {'key': key})
+          .catchError((_) {}),
+    );
   }
 
   @override
@@ -613,6 +663,10 @@ class _AndroidPrefsCache implements KeyValueStore {
   @override
   void putBoolean(String key, bool value) {
     _cache[key] = value;
-    _channel.invokeMethod<void>('prefsPutBool', {'key': key, 'value': value});
+    unawaited(
+      _channel
+          .invokeMethod<void>('prefsPutBool', {'key': key, 'value': value})
+          .catchError((_) {}),
+    );
   }
 }

@@ -427,9 +427,15 @@ class DeviceRuntimeState {
         connectionState,
         latencyMs,
         errorMessage,
-        Object.hashAll(dps.entries),
-        Object.hashAll(channelStates.entries),
-        Object.hashAll(countdownSeconds.entries),
+        Object.hashAllUnordered(
+          dps.entries.map((e) => Object.hash(e.key, e.value)),
+        ),
+        Object.hashAllUnordered(
+          channelStates.entries.map((e) => Object.hash(e.key, e.value)),
+        ),
+        Object.hashAllUnordered(
+          countdownSeconds.entries.map((e) => Object.hash(e.key, e.value)),
+        ),
         power,
         shutterPosition,
         shutterMoving,

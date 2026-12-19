@@ -2,132 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:archive/archive_io.dart';
-import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 
 import '../platform/volt_platform.dart';
+import 'update_models.dart';
+import 'update_utils.dart' as utils;
 
-@immutable
-class ReleaseAsset {
-  const ReleaseAsset({
-    required this.name,
-    required this.downloadUrl,
-    required this.sizeBytes,
-    this.apiUrl = '',
-  });
-
-  final String name;
-  final String downloadUrl;
-  final int sizeBytes;
-  final String apiUrl;
-}
-
-@immutable
-class AppReleaseInfo {
-  const AppReleaseInfo({
-    required this.tagName,
-    required this.version,
-    required this.title,
-    required this.releaseNotes,
-    required this.htmlUrl,
-    required this.publishedAt,
-    this.asset,
-    this.checksumAsset,
-  });
-
-  final String tagName;
-  final String version;
-  final String title;
-  final String releaseNotes;
-  final String htmlUrl;
-  final String publishedAt;
-  final ReleaseAsset? asset;
-  final ReleaseAsset? checksumAsset;
-}
-
-sealed class UpdateState {
-  const UpdateState();
-}
-
-class UpdateIdle extends UpdateState {
-  const UpdateIdle();
-}
-
-class UpdateChecking extends UpdateState {
-  const UpdateChecking();
-}
-
-class UpdateUpToDate extends UpdateState {
-  const UpdateUpToDate();
-}
-
-class UpdateAvailable extends UpdateState {
-  const UpdateAvailable(this.release);
-  final AppReleaseInfo release;
-}
-
-class UpdateDownloading extends UpdateState {
-  const UpdateDownloading({
-    required this.release,
-    required this.progress,
-    required this.downloadedBytes,
-    required this.totalBytes,
-  });
-
-  final AppReleaseInfo release;
-  final double progress;
-  final int downloadedBytes;
-  final int totalBytes;
-}
-
-class UpdateVerifying extends UpdateState {
-  const UpdateVerifying(this.release);
-  final AppReleaseInfo release;
-}
-
-class UpdateReadyToInstall extends UpdateState {
-  const UpdateReadyToInstall({
-    required this.release,
-    required this.file,
-    this.statusNote,
-  });
-
-  final AppReleaseInfo release;
-  final File file;
-  final String? statusNote;
-}
-
-class UpdateInstalled extends UpdateState {
-  const UpdateInstalled(this.message);
-  final String message;
-}
-
-class UpdateError extends UpdateState {
-  const UpdateError({
-    required this.message,
-    this.release,
-    this.requiresAuth = false,
-  });
-
-  final String message;
-  final AppReleaseInfo? release;
-  final bool requiresAuth;
-}
-
-class InstallPermissionRequiredException implements Exception {
-  InstallPermissionRequiredException(this.message);
-  final String message;
-  @override
-  String toString() => message;
-}
-
-class GitHubAuthRequiredException implements Exception {
-  GitHubAuthRequiredException(this.message);
-  final String message;
-  @override
-  String toString() => message;
-}
+export 'update_models.dart';
+export 'update_utils.dart';
 
 class AppUpdateManager {
   AppUpdateManager({
@@ -163,8 +45,15 @@ class AppUpdateManager {
   String get currentVersion => platform.appVersion;
 
   int _jobGen = 0;
+  bool _closed = false;
   HttpClient? _httpClient;
+  HttpClient? _activeDownloadClient;
   bool _lastReleaseUsedAuth = false;
+
+  void _setState(UpdateState next) {
+    if (_closed) return;
+    _state.value = next;
+  }
 
   HttpClient _getClient() {
     return _httpClient ??= (HttpClient()
@@ -172,7 +61,14 @@ class AppUpdateManager {
       ..idleTimeout = const Duration(seconds: 15));
   }
 
+  void _abortActiveDownload() {
+    final client = _activeDownloadClient;
+    _activeDownloadClient = null;
+    client?.close(force: true);
+  }
+
   Future<void> checkForUpdate({bool force = false}) async {
+    if (_closed) return;
     final gen = ++_jobGen;
     try {
       if (!force) {
@@ -181,53 +77,60 @@ class AppUpdateManager {
         if (_clock() - lastCheck < autoCheckIntervalMs) return;
       }
 
-      _state.value = const UpdateChecking();
+      _setState(const UpdateChecking());
       final release = await _fetchLatestRelease();
-      if (gen != _jobGen) return;
+      if (_closed || gen != _jobGen) return;
       platform.store.putString(keyLastCheckMs, _clock().toString());
 
       if (!force) {
         final skipped = platform.store.getString(keySkippedVersion);
         if (skipped != null && compareVersions(skipped, release.version) == 0) {
-          _state.value = const UpdateIdle();
+          _setState(const UpdateIdle());
           return;
         }
       }
 
       if (compareVersions(platform.appVersion, release.version) >= 0) {
-        _state.value = const UpdateUpToDate();
+        _setState(const UpdateUpToDate());
       } else {
-        _state.value = UpdateAvailable(release);
+        _setState(UpdateAvailable(release));
       }
     } on GitHubAuthRequiredException catch (e) {
-      if (gen != _jobGen) return;
-      _state.value = force
-          ? UpdateError(message: e.message, requiresAuth: true)
-          : const UpdateIdle();
+      if (_closed || gen != _jobGen) return;
+      _setState(
+        force
+            ? UpdateError(message: e.message, requiresAuth: true)
+            : const UpdateIdle(),
+      );
     } catch (e) {
-      if (gen != _jobGen) return;
-      _state.value = force
-          ? UpdateError(message: '$e')
-          : const UpdateIdle();
+      if (_closed || gen != _jobGen) return;
+      _setState(force ? UpdateError(message: '$e') : const UpdateIdle());
     }
   }
 
   Future<void> downloadUpdate(AppReleaseInfo release) async {
+    if (_closed) return;
     final gen = ++_jobGen;
+    _abortActiveDownload();
+
     final asset = release.asset;
     if (asset == null) {
-      _state.value = UpdateError(
-        message: 'Aucun fichier compatible trouvé pour cette plateforme.',
-        release: release,
+      _setState(
+        UpdateError(
+          message: 'Aucun fichier compatible trouvé pour cette plateforme.',
+          release: release,
+        ),
       );
       return;
     }
     final checksumAsset = release.checksumAsset;
     if (checksumAsset == null) {
-      _state.value = UpdateError(
-        message:
-            'Fichier SHA256SUMS.txt manquant pour cette version. Installation bloquée par sécurité.',
-        release: release,
+      _setState(
+        UpdateError(
+          message:
+              'Fichier SHA256SUMS.txt manquant pour cette version. Installation bloquée par sécurité.',
+          release: release,
+        ),
       );
       return;
     }
@@ -237,22 +140,26 @@ class AppUpdateManager {
     try {
       targetFile = sanitizeCacheFile(cacheDir, asset.name);
     } catch (e) {
-      _state.value = UpdateError(message: '$e', release: release);
+      _setState(UpdateError(message: '$e', release: release));
       return;
     }
 
-    final authToken = _lastReleaseUsedAuth ? await _resolveAuthToken() : _storedAuthToken();
-    if (gen != _jobGen) return;
+    final authToken =
+        _lastReleaseUsedAuth ? await _resolveAuthToken() : _storedAuthToken();
+    if (_closed || gen != _jobGen) return;
     final assetUrl = selectDownloadUrl(asset, authToken);
     final checksumUrl = selectDownloadUrl(checksumAsset, authToken);
     final useApiOctet = authToken != null;
 
+    File? checksumFile;
     try {
-      _state.value = UpdateDownloading(
-        release: release,
-        progress: 0.0,
-        downloadedBytes: 0,
-        totalBytes: asset.sizeBytes,
+      _setState(
+        UpdateDownloading(
+          release: release,
+          progress: 0.0,
+          downloadedBytes: 0,
+          totalBytes: asset.sizeBytes,
+        ),
       );
       await _downloadToFile(
         urlString: assetUrl,
@@ -262,24 +169,26 @@ class AppUpdateManager {
         authToken: authToken,
         acceptHeader:
             useApiOctet && asset.apiUrl.isNotEmpty ? _octetStreamMime : null,
-        isCancelled: () => gen != _jobGen,
+        isCancelled: () => _closed || gen != _jobGen,
         onProgress: (progress, downloaded, total) {
-          if (gen != _jobGen) return;
-          _state.value = UpdateDownloading(
-            release: release,
-            progress: progress,
-            downloadedBytes: downloaded,
-            totalBytes: total,
+          if (_closed || gen != _jobGen) return;
+          _setState(
+            UpdateDownloading(
+              release: release,
+              progress: progress,
+              downloadedBytes: downloaded,
+              totalBytes: total,
+            ),
           );
         },
       );
-      if (gen != _jobGen) {
-        if (targetFile.existsSync()) targetFile.deleteSync();
+      if (_closed || gen != _jobGen) {
+        _safeDelete(targetFile);
         return;
       }
 
-      _state.value = UpdateVerifying(release);
-      final checksumFile = sanitizeCacheFile(cacheDir, checksumAsset.name);
+      _setState(UpdateVerifying(release));
+      checksumFile = sanitizeCacheFile(cacheDir, checksumAsset.name);
       await _downloadToFile(
         urlString: checksumUrl,
         dest: checksumFile,
@@ -289,58 +198,67 @@ class AppUpdateManager {
         acceptHeader: useApiOctet && checksumAsset.apiUrl.isNotEmpty
             ? _octetStreamMime
             : null,
-        isCancelled: () => gen != _jobGen,
+        isCancelled: () => _closed || gen != _jobGen,
         onProgress: (_, __, ___) {},
       );
-      if (gen != _jobGen) {
-        if (checksumFile.existsSync()) checksumFile.deleteSync();
-        if (targetFile.existsSync()) targetFile.deleteSync();
+      if (_closed || gen != _jobGen) {
+        _safeDelete(targetFile);
         return;
       }
       final checksumText = await checksumFile.readAsString();
-      if (checksumFile.existsSync()) checksumFile.deleteSync();
-      if (gen != _jobGen) {
-        if (targetFile.existsSync()) targetFile.deleteSync();
+      _safeDelete(checksumFile);
+      checksumFile = null;
+      if (_closed || gen != _jobGen) {
+        _safeDelete(targetFile);
         return;
       }
 
       final expected = parseSha256Sums(checksumText, asset.name);
       if (expected == null) {
-        if (targetFile.existsSync()) targetFile.deleteSync();
-        _state.value = UpdateError(
-          message: 'Somme de contrôle introuvable pour ${asset.name}.',
-          release: release,
+        _safeDelete(targetFile);
+        _setState(
+          UpdateError(
+            message: 'Somme de contrôle introuvable pour ${asset.name}.',
+            release: release,
+          ),
         );
         return;
       }
       final actual = await computeSha256(targetFile);
-      if (gen != _jobGen) {
-        if (targetFile.existsSync()) targetFile.deleteSync();
+      if (_closed || gen != _jobGen) {
+        _safeDelete(targetFile);
         return;
       }
       if (actual.toLowerCase() != expected.toLowerCase()) {
-        if (targetFile.existsSync()) targetFile.deleteSync();
-        _state.value = UpdateError(
-          message:
-              'Échec de la vérification SHA-256. Le fichier téléchargé est corrompu.',
-          release: release,
+        _safeDelete(targetFile);
+        _setState(
+          UpdateError(
+            message:
+                'Échec de la vérification SHA-256. Le fichier téléchargé est corrompu.',
+            release: release,
+          ),
         );
         return;
       }
 
-      _state.value = UpdateReadyToInstall(release: release, file: targetFile);
+      _setState(UpdateReadyToInstall(release: release, file: targetFile));
     } catch (e) {
-      if (targetFile.existsSync()) {
-        try {
-          targetFile.deleteSync();
-        } catch (_) {}
-      }
-      if (gen != _jobGen) return;
-      _state.value = UpdateError(message: '$e', release: release);
+      _safeDelete(targetFile);
+      if (_closed || gen != _jobGen) return;
+      _setState(UpdateError(message: '$e', release: release));
+    } finally {
+      if (checksumFile != null) _safeDelete(checksumFile);
     }
   }
 
+  void _safeDelete(File file) {
+    try {
+      if (file.existsSync()) file.deleteSync();
+    } catch (_) {}
+  }
+
   Future<void> installReadyUpdate() async {
+    if (_closed) return;
     final current = _state.value;
     if (current is! UpdateReadyToInstall) return;
     final gen = ++_jobGen;
@@ -349,30 +267,31 @@ class AppUpdateManager {
         current.file,
         current.release.tagName,
       );
-      if (gen != _jobGen) return;
-      _state.value = UpdateInstalled(msg);
+      if (_closed || gen != _jobGen) return;
+      _setState(UpdateInstalled(msg));
     } on InstallPermissionRequiredException catch (e) {
-      if (gen != _jobGen) return;
-      _state.value = UpdateReadyToInstall(
-        release: current.release,
-        file: current.file,
-        statusNote: e.message,
+      if (_closed || gen != _jobGen) return;
+      _setState(
+        UpdateReadyToInstall(
+          release: current.release,
+          file: current.file,
+          statusNote: e.message,
+        ),
       );
     } catch (e) {
-      if (gen != _jobGen) return;
-      _state.value = UpdateError(
-        message: '$e',
-        release: current.release,
-      );
+      if (_closed || gen != _jobGen) return;
+      _setState(UpdateError(message: '$e', release: current.release));
     }
   }
 
   void skipVersion(String version) {
+    if (_closed) return;
     platform.store.putString(keySkippedVersion, stripVersionPrefix(version));
-    _state.value = const UpdateIdle();
+    _setState(const UpdateIdle());
   }
 
   Future<void> saveGitHubTokenAndRecheck(String rawToken) async {
+    if (_closed) return;
     final cleaned = rawToken.trim();
     if (cleaned.isEmpty) {
       platform.store.remove(keyGithubToken);
@@ -385,17 +304,23 @@ class AppUpdateManager {
   }
 
   void dismiss() {
+    if (_closed) return;
     _jobGen++;
-    _state.value = const UpdateIdle();
+    _abortActiveDownload();
+    _setState(const UpdateIdle());
   }
 
   Future<bool> openReleasePage(AppReleaseInfo release) =>
       platform.openUrl(release.htmlUrl);
 
   void close() {
+    if (_closed) return;
+    _closed = true;
     _jobGen++;
+    _abortActiveDownload();
     _httpClient?.close(force: true);
     _httpClient = null;
+    _state.dispose();
   }
 
   String? _storedAuthToken() {
@@ -419,9 +344,6 @@ class AppUpdateManager {
         cachedJson != null &&
         cachedJson.isNotEmpty;
 
-    // Try unauthenticated first when no token is explicitly saved: public
-    // GitHub releases are served from Fastly CDN edge cache (~60-120 ms) and
-    // avoid spawning `gh auth token` + bypassing the CDN with a Bearer header.
     var token = storedToken;
     var result = await _requestLatestRelease(
       token: token,
@@ -445,7 +367,6 @@ class AppUpdateManager {
         _lastReleaseUsedAuth = token != null;
         return parseReleaseJson(cachedJson, isDesktop: platform.isDesktop);
       } catch (_) {
-        // Corrupted cache entry: refetch without ETag.
         platform.store.remove(keyLastEtag);
         platform.store.remove(keyCachedRelease);
         result = await _requestLatestRelease(token: token, etag: null);
@@ -513,33 +434,6 @@ class AppUpdateManager {
     );
   }
 
-  static String encodeReleaseCacheJson(AppReleaseInfo release) {
-    final assets = <Map<String, dynamic>>[
-      if (release.asset != null)
-        {
-          'name': release.asset!.name,
-          'browser_download_url': release.asset!.downloadUrl,
-          'url': release.asset!.apiUrl,
-          'size': release.asset!.sizeBytes,
-        },
-      if (release.checksumAsset != null)
-        {
-          'name': release.checksumAsset!.name,
-          'browser_download_url': release.checksumAsset!.downloadUrl,
-          'url': release.checksumAsset!.apiUrl,
-          'size': release.checksumAsset!.sizeBytes,
-        },
-    ];
-    return jsonEncode({
-      'tag_name': release.tagName,
-      'name': release.title,
-      'body': release.releaseNotes,
-      'html_url': release.htmlUrl,
-      'published_at': release.publishedAt,
-      'assets': assets,
-    });
-  }
-
   Future<void> _downloadToFile({
     required String urlString,
     required File dest,
@@ -554,6 +448,7 @@ class AppUpdateManager {
     var redirects = 0;
     final client = HttpClient()
       ..connectionTimeout = const Duration(milliseconds: _httpTimeoutMs);
+    _activeDownloadClient = client;
 
     try {
       while (true) {
@@ -644,227 +539,37 @@ class AppUpdateManager {
         break;
       }
     } finally {
+      if (identical(_activeDownloadClient, client)) {
+        _activeDownloadClient = null;
+      }
       client.close(force: true);
     }
   }
 
-  static bool isGitHubApiHost(String urlString) {
-    final parsed = Uri.tryParse(urlString);
-    return parsed != null &&
-        parsed.scheme.toLowerCase() == 'https' &&
-        parsed.host.toLowerCase() == 'api.github.com';
-  }
-
+  static String encodeReleaseCacheJson(AppReleaseInfo release) =>
+      utils.encodeReleaseCacheJson(release);
+  static bool isGitHubApiHost(String urlString) =>
+      utils.isGitHubApiHost(urlString);
   static String selectDownloadUrl(ReleaseAsset asset, String? authToken) =>
-      (authToken != null && authToken.trim().isNotEmpty && asset.apiUrl.isNotEmpty)
-          ? asset.apiUrl
-          : asset.downloadUrl;
-
-  static bool isAllowedDownloadUrl(String urlString) {
-    final parsed = Uri.tryParse(urlString);
-    if (parsed == null || parsed.scheme.toLowerCase() != 'https') return false;
-    final host = parsed.host.toLowerCase();
-    return host == 'github.com' ||
-        host == 'api.github.com' ||
-        host.endsWith('.githubusercontent.com');
-  }
-
-  static File sanitizeCacheFile(Directory cacheDir, String rawName) {
-    if (rawName.contains('/') ||
-        rawName.contains(r'\') ||
-        rawName.contains('..')) {
-      throw ArgumentError('Nom de fichier non sécurisé : $rawName');
-    }
-    final safeName = rawName.trim();
-    if (safeName.isEmpty || safeName == '.' || safeName == '..') {
-      throw ArgumentError('Nom de fichier invalide.');
-    }
-    return File('${cacheDir.path}${Platform.pathSeparator}$safeName');
-  }
-
-  static String stripVersionPrefix(String version) {
-    var s = version.trim();
-    if (s.startsWith('v') || s.startsWith('V')) s = s.substring(1);
-    return s;
-  }
-
-  static int compareVersions(String a, String b) {
-    final cleanA = stripVersionPrefix(a);
-    final cleanB = stripVersionPrefix(b);
-
-    final mainA = cleanA
-        .split('-')
-        .first
-        .split('.')
-        .map((p) => int.tryParse(p) ?? 0)
-        .toList();
-    final mainB = cleanB
-        .split('-')
-        .first
-        .split('.')
-        .map((p) => int.tryParse(p) ?? 0)
-        .toList();
-
-    final maxMain = mainA.length > mainB.length ? mainA.length : mainB.length;
-    for (var i = 0; i < maxMain; i++) {
-      final na = i < mainA.length ? mainA[i] : 0;
-      final nb = i < mainB.length ? mainB[i] : 0;
-      if (na != nb) return na.compareTo(nb);
-    }
-
-    final dashA = cleanA.indexOf('-');
-    final dashB = cleanB.indexOf('-');
-    final preA =
-        (dashA >= 0 && dashA + 1 < cleanA.length) ? cleanA.substring(dashA + 1) : null;
-    final preB =
-        (dashB >= 0 && dashB + 1 < cleanB.length) ? cleanB.substring(dashB + 1) : null;
-
-    if (preA == null && preB == null) return 0;
-    if (preA == null) return 1;
-    if (preB == null) return -1;
-
-    final partsA = preA.split('.');
-    final partsB = preB.split('.');
-    final maxPre =
-        partsA.length > partsB.length ? partsA.length : partsB.length;
-    for (var i = 0; i < maxPre; i++) {
-      if (i >= partsA.length) return -1;
-      if (i >= partsB.length) return 1;
-      final pa = partsA[i];
-      final pb = partsB[i];
-      final ia = int.tryParse(pa);
-      final ib = int.tryParse(pb);
-      int cmp;
-      if (ia != null && ib != null) {
-        cmp = ia.compareTo(ib);
-      } else if (ia != null) {
-        cmp = -1;
-      } else if (ib != null) {
-        cmp = 1;
-      } else {
-        cmp = pa.compareTo(pb);
-      }
-      if (cmp != 0) return cmp;
-    }
-    return 0;
-  }
-
+      utils.selectDownloadUrl(asset, authToken);
+  static bool isAllowedDownloadUrl(String urlString) =>
+      utils.isAllowedDownloadUrl(urlString);
+  static File sanitizeCacheFile(Directory cacheDir, String rawName) =>
+      utils.sanitizeCacheFile(cacheDir, rawName);
+  static String stripVersionPrefix(String version) =>
+      utils.stripVersionPrefix(version);
+  static int compareVersions(String a, String b) => utils.compareVersions(a, b);
   static AppReleaseInfo parseReleaseJson(
     String jsonText, {
     required bool isDesktop,
-  }) {
-    final obj = jsonDecode(jsonText) as Map<String, dynamic>;
-    final tagName = obj['tag_name']?.toString() ?? '';
-    final version = stripVersionPrefix(tagName);
-    final rawTitle = obj['name']?.toString().trim() ?? '';
-    final title = rawTitle.isNotEmpty ? rawTitle : tagName;
-    final releaseNotes = obj['body']?.toString() ?? '';
-    final htmlUrl = obj['html_url']?.toString() ?? '';
-    final publishedAt = obj['published_at']?.toString() ?? '';
-
-    ReleaseAsset? matchedAsset;
-    ReleaseAsset? checksumAsset;
-
-    final assets = obj['assets'];
-    if (assets is List) {
-      for (final elem in assets) {
-        if (elem is! Map) continue;
-        final name = elem['name']?.toString() ?? '';
-        final downloadUrl = elem['browser_download_url']?.toString() ?? '';
-        final apiUrl = elem['url']?.toString() ?? '';
-        final size = (elem['size'] as num?)?.toInt() ?? 0;
-        final lower = name.toLowerCase();
-        if (lower == 'sha256sums.txt') {
-          checksumAsset = ReleaseAsset(
-            name: name,
-            downloadUrl: downloadUrl,
-            sizeBytes: size,
-            apiUrl: apiUrl,
-          );
-        } else if (isDesktop && lower.endsWith('-linux-x86_64.tar.gz')) {
-          matchedAsset = ReleaseAsset(
-            name: name,
-            downloadUrl: downloadUrl,
-            sizeBytes: size,
-            apiUrl: apiUrl,
-          );
-        } else if (!isDesktop && lower.endsWith('-android.apk')) {
-          matchedAsset = ReleaseAsset(
-            name: name,
-            downloadUrl: downloadUrl,
-            sizeBytes: size,
-            apiUrl: apiUrl,
-          );
-        }
-      }
-    }
-
-    return AppReleaseInfo(
-      tagName: tagName,
-      version: version,
-      title: title,
-      releaseNotes: releaseNotes,
-      htmlUrl: htmlUrl,
-      publishedAt: publishedAt,
-      asset: matchedAsset,
-      checksumAsset: checksumAsset,
-    );
-  }
-
-  static String? parseSha256Sums(String content, String fileName) {
-    final target = fileName.trim().toLowerCase();
-    for (final line in const LineSplitter().convert(content)) {
-      final trimmed = line.trim();
-      if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
-      final firstSpace = trimmed.indexOf(RegExp(r'\s'));
-      if (firstSpace <= 0) continue;
-      final hash = trimmed.substring(0, firstSpace).trim();
-      var rest = trimmed.substring(firstSpace).trim();
-      if (rest.startsWith('*')) rest = rest.substring(1);
-      final baseName = rest.contains('/') ? rest.split('/').last : rest;
-      if (rest.toLowerCase() == target || baseName.toLowerCase() == target) {
-        return hash.toLowerCase();
-      }
-    }
-    return null;
-  }
-
-  static Future<String> computeSha256(File file) async {
-    final digest = await crypto.sha256.bind(file.openRead()).first;
-    return digest.toString().toLowerCase();
-  }
-
-  /// Extracts a Linux `tar.gz` release archive safely (blocking path traversal)
-  /// and returns the directory containing the native `voltlite` binary + `lib/` + `data/`.
+  }) =>
+      utils.parseReleaseJson(jsonText, isDesktop: isDesktop);
+  static String? parseSha256Sums(String content, String fileName) =>
+      utils.parseSha256Sums(content, fileName);
+  static Future<String> computeSha256(File file) => utils.computeSha256(file);
   static Future<Directory?> extractLinuxBundleFromTarGz(
     File tarGzFile,
     Directory outputDir,
-  ) async {
-    final bytes = await tarGzFile.readAsBytes();
-    final tarBytes = GZipDecoder().decodeBytes(bytes);
-    final archive = TarDecoder().decodeBytes(tarBytes);
-
-    Directory? foundBundleRoot;
-    for (final entry in archive) {
-      final cleanPath = entry.name.replaceAll('\\', '/').replaceFirst(RegExp(r'^\.?/+'), '');
-      if (cleanPath.isEmpty ||
-          cleanPath.split('/').any((seg) => seg == '..' || seg.isEmpty)) {
-        continue;
-      }
-      final destPath = '${outputDir.path}/$cleanPath';
-      if (entry.isFile) {
-        final outFile = File(destPath);
-        outFile.parent.createSync(recursive: true);
-        final content = entry.content as List<int>;
-        await outFile.writeAsBytes(content, flush: true);
-        if (cleanPath.endsWith('/usr/lib/voltlite/voltlite') ||
-            cleanPath == 'usr/lib/voltlite/voltlite') {
-          foundBundleRoot = outFile.parent;
-        }
-      } else {
-        Directory(destPath).createSync(recursive: true);
-      }
-    }
-    return foundBundleRoot;
-  }
+  ) =>
+      utils.extractLinuxBundleFromTarGz(tarGzFile, outputDir);
 }

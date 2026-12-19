@@ -29,6 +29,8 @@ class MainActivity : FlutterActivity() {
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val wifiLockGuard = Any()
+    @Volatile
+    private var isDestroyed = false
     private var wifiLock: WifiManager.WifiLock? = null
     private val multicastLocks = ConcurrentHashMap<Int, WifiManager.MulticastLock>()
     private val nextLockId = AtomicInteger(1)
@@ -122,9 +124,15 @@ class MainActivity : FlutterActivity() {
                 val pngBytes = call.argument<ByteArray>("pngBytes")
                 val pkg = call.argument<String>("packageName") ?: PKG_SMART_LIFE
                 if (pngBytes != null) {
-                    savePngToGallery(pngBytes)
+                    ioExecutor.execute {
+                        savePngToGallery(pngBytes)
+                        runOnUiThread {
+                            result.success(openPackage(pkg))
+                        }
+                    }
+                } else {
+                    result.success(openPackage(pkg))
                 }
-                result.success(openPackage(pkg))
             }
             "openUrl" -> {
                 val url = call.argument<String>("url").orEmpty()
@@ -162,12 +170,12 @@ class MainActivity : FlutterActivity() {
     private fun isPackageInstalled(packageName: String): Boolean =
         applicationContext.packageManager.getLaunchIntentForPackage(packageName) != null
 
-    private fun openPackage(packageName: String): Boolean {
+    private fun openPackage(packageName: String): Boolean = runCatching {
         val intent = applicationContext.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         applicationContext.startActivity(intent)
-        return true
-    }
+        true
+    }.getOrDefault(false)
 
     private fun savePngToGallery(pngBytes: ByteArray) {
         runCatching {
@@ -198,7 +206,7 @@ class MainActivity : FlutterActivity() {
             ).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            applicationContext.startActivity(settingsIntent)
+            runCatching { applicationContext.startActivity(settingsIntent) }
             result.error(
                 "PERMISSION_REQUIRED",
                 "Autorisez l'installation d'applications inconnues pour VoltLite dans les paramètres Android, puis appuyez de nouveau sur « Installer ».",
@@ -225,6 +233,7 @@ class MainActivity : FlutterActivity() {
 
     private fun applyWifiLock(wanted: Boolean) {
         synchronized(wifiLockGuard) {
+            if (wanted && isDestroyed) return
             runCatching {
                 if (wanted) {
                     if (wifiLock == null) {
@@ -249,12 +258,13 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        isDestroyed = true
+        ioExecutor.shutdownNow()
         applyWifiLock(false)
         for (lock in multicastLocks.values) {
             runCatching { if (lock.isHeld) lock.release() }
         }
         multicastLocks.clear()
-        ioExecutor.shutdownNow()
         super.onDestroy()
     }
 
