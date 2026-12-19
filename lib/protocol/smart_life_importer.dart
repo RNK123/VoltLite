@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -141,6 +140,8 @@ class SmartLifeImporter {
     'X-token',
   ];
 
+  static final Map<String, Future<SmartLifeTokenInfo>> _inFlightRefreshes = {};
+
   static Future<String> requestQrToken(String userCode) async {
     final encodedCode = Uri.encodeQueryComponent(userCode.trim());
     final url =
@@ -168,9 +169,10 @@ class SmartLifeImporter {
     String qrcode,
     String userCode,
   ) async {
+    final encodedQr = Uri.encodeComponent(qrcode);
     final encodedCode = Uri.encodeQueryComponent(userCode.trim());
     final url =
-        '$loginHost/v1.0/m/life/home-assistant/qrcode/tokens/$qrcode?clientid=$clientId&usercode=$encodedCode';
+        '$loginHost/v1.0/m/life/home-assistant/qrcode/tokens/$encodedQr?clientid=$clientId&usercode=$encodedCode';
     final rawBody = await TuyaTransport.executeHttpRequest(
       method: 'GET',
       urlStr: url,
@@ -205,41 +207,57 @@ class SmartLifeImporter {
   static Future<SmartLifeTokenInfo> refreshTokenIfNeeded(
     SmartLifeTokenInfo tokenInfo,
     void Function(SmartLifeTokenInfo updated) onTokenUpdated,
-  ) async {
+  ) {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (tokenInfo.expireTimeMs - _tokenRefreshMarginMs > now) {
-      return tokenInfo;
+      return Future.value(tokenInfo);
     }
-    try {
-      final resp = await _customerRequest(
-        tokenInfo: tokenInfo,
-        method: 'GET',
-        path: '/v1.0/m/token/${tokenInfo.refreshToken}',
-      );
-      final result = resp['result'];
-      if (result is! Map) return tokenInfo;
-      final accessToken = result['accessToken']?.toString();
-      final refreshToken = result['refreshToken']?.toString();
-      if (accessToken == null ||
-          accessToken.isEmpty ||
-          refreshToken == null ||
-          refreshToken.isEmpty) {
-        return tokenInfo;
+    final key = tokenInfo.refreshToken;
+    final existing = _inFlightRefreshes[key];
+    if (existing != null) return existing;
+
+    final future = _performTokenRefresh(tokenInfo, onTokenUpdated);
+    _inFlightRefreshes[key] = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightRefreshes[key], future)) {
+        _inFlightRefreshes.remove(key);
       }
-      final expireSec =
-          (result['expireTime'] as num?)?.toInt() ?? _defaultTokenTtlSec;
-      final updated = SmartLifeTokenInfo(
-        endpoint: tokenInfo.endpoint,
-        uid: result['uid']?.toString() ?? tokenInfo.uid,
-        accessToken: accessToken,
-        refreshToken: refreshToken,
-        expireTimeMs: DateTime.now().millisecondsSinceEpoch + expireSec * 1000,
-      );
-      onTokenUpdated(updated);
-      return updated;
-    } catch (_) {
-      return tokenInfo;
+    });
+  }
+
+  static Future<SmartLifeTokenInfo> _performTokenRefresh(
+    SmartLifeTokenInfo tokenInfo,
+    void Function(SmartLifeTokenInfo updated) onTokenUpdated,
+  ) async {
+    final encodedRefresh = Uri.encodeComponent(tokenInfo.refreshToken);
+    final resp = await _customerRequest(
+      tokenInfo: tokenInfo,
+      method: 'GET',
+      path: '/v1.0/m/token/$encodedRefresh',
+    );
+    final result = resp['result'];
+    if (result is! Map) {
+      throw StateError('Réponse de renouvellement de jeton invalide');
     }
+    final accessToken = result['accessToken']?.toString();
+    final refreshToken = result['refreshToken']?.toString();
+    if (accessToken == null ||
+        accessToken.isEmpty ||
+        refreshToken == null ||
+        refreshToken.isEmpty) {
+      throw StateError('Jeton Smart Life manquant après renouvellement');
+    }
+    final expireSec =
+        (result['expireTime'] as num?)?.toInt() ?? _defaultTokenTtlSec;
+    final updated = SmartLifeTokenInfo(
+      endpoint: tokenInfo.endpoint,
+      uid: result['uid']?.toString() ?? tokenInfo.uid,
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      expireTimeMs: DateTime.now().millisecondsSinceEpoch + expireSec * 1000,
+    );
+    onTokenUpdated(updated);
+    return updated;
   }
 
   static Future<List<SmartLifeHome>> fetchHomes(
@@ -386,7 +404,8 @@ class SmartLifeImporter {
         final resp = await _customerRequest(
           tokenInfo: tokenInfo,
           method: 'GET',
-          path: '/v1.0/m/life/devices/pairing/tokens/$cleanToken',
+          path:
+              '/v1.0/m/life/devices/pairing/tokens/${Uri.encodeComponent(cleanToken)}',
           paramsJson: jsonEncode({'homeId': '$homeId'}),
         );
         final res = resp['result'];
@@ -509,7 +528,7 @@ class SmartLifeImporter {
     await _customerRequest(
       tokenInfo: tokenInfo,
       method: 'POST',
-      path: '/v1.1/m/thing/$deviceId/commands',
+      path: '/v1.1/m/thing/${Uri.encodeComponent(deviceId)}/commands',
       bodyJson: bodyJson,
     );
   }
@@ -521,7 +540,7 @@ class SmartLifeImporter {
     final resp = await _customerRequest(
       tokenInfo: tokenInfo,
       method: 'GET',
-      path: '/v1.0/m/life/devices/$deviceId/status',
+      path: '/v1.0/m/life/devices/${Uri.encodeComponent(deviceId)}/status',
     );
     final result = resp['result'];
     if (result is! Map) return const DeviceLocalStrategy();
@@ -627,9 +646,7 @@ class SmartLifeImporter {
   }) async {
     final rid = _randomUuidV4();
     final hashKey = TuyaCrypto.toHexString(
-      TuyaCrypto.md5(
-        Uint8List.fromList(utf8.encode(rid + tokenInfo.refreshToken)),
-      ),
+      TuyaCrypto.md5(utf8.encode(rid + tokenInfo.refreshToken)),
     );
     final secret = generateSecret(rid, hashKey);
 
@@ -679,8 +696,8 @@ class SmartLifeImporter {
   static String generateSecret(String rid, String hashKey) =>
       TuyaCrypto.toHexString(
         TuyaCrypto.hmacSha256(
-          Uint8List.fromList(utf8.encode(hashKey)),
-          Uint8List.fromList(utf8.encode(rid)),
+          utf8.encode(hashKey),
+          utf8.encode(rid),
         ),
       ).substring(0, _secretHexLen);
 
@@ -691,8 +708,8 @@ class SmartLifeImporter {
       nonceBytes[i] = _nonceAlphabet.codeUnitAt(rng.nextInt(_nonceAlphabet.length));
     }
     final encrypted = TuyaCrypto.aesGcmEncrypt(
-      Uint8List.fromList(utf8.encode(rawJson)),
-      Uint8List.fromList(utf8.encode(secret)),
+      utf8.encode(rawJson),
+      utf8.encode(secret),
       nonceBytes,
     );
     return base64Encode(nonceBytes) + base64Encode(encrypted);
@@ -705,7 +722,7 @@ class SmartLifeImporter {
     }
     final plain = TuyaCrypto.aesGcmDecrypt(
       decoded,
-      Uint8List.fromList(utf8.encode(secret)),
+      utf8.encode(secret),
       decoded,
       offset: _gcmNonceLen,
       length: decoded.length - _gcmNonceLen,
@@ -742,8 +759,8 @@ class SmartLifeImporter {
       ..write(bodyEncdata);
     return TuyaCrypto.toHexString(
       TuyaCrypto.hmacSha256(
-        Uint8List.fromList(utf8.encode(sb.toString())),
-        Uint8List.fromList(utf8.encode(hashKey)),
+        utf8.encode(sb.toString()),
+        utf8.encode(hashKey),
       ),
     );
   }
@@ -773,7 +790,7 @@ class SmartLifeImporter {
 
   static String _randomUuidV4() {
     final b = Uint8List(16);
-    final rng = Random.secure();
+    final rng = TuyaCrypto.secureRandom;
     for (var i = 0; i < 16; i++) {
       b[i] = rng.nextInt(256);
     }

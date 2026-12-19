@@ -178,6 +178,35 @@ void main() {
       expect(extracted!.frame, frame);
       expect(extracted.remaining, Uint8List.fromList([0x00, 0x00]));
     });
+
+    test('surfaces decryption failure and handles overlapping prefixes', () {
+      const jsonPayload = '{"devId":"dev33","dps":{"1":true}}';
+      final frame = TuyaPacket.encodeV33(
+        7,
+        TuyaPacket.cmdControl,
+        utf8.encode(jsonPayload),
+        testKey,
+      );
+      final resp = toResponseFrame(frame, testKey, TuyaProtocolVersion.v33);
+      final wrongKey = utf8.encode('fedcba9876543210');
+      final decoded =
+          TuyaPacket.decode(resp, wrongKey, TuyaProtocolVersion.v33);
+      expect(decoded.decryptionFailed, isTrue);
+      expect(decoded.jsonText, isNull);
+
+      final hb = TuyaPacket.encodeV33(
+        4,
+        TuyaPacket.cmdHeartBeat,
+        Uint8List(0),
+        testKey,
+      );
+      final overlapped = Uint8List.fromList([0x00, 0x00, ...hb]);
+      final bounds =
+          TuyaPacket.findCompleteFrameBounds(overlapped, overlapped.length);
+      expect(bounds, isNotNull);
+      expect(bounds!.start, 2);
+      expect(bounds.length, hb.length);
+    });
   });
 
   group('TuyaJsonCodec, TuyaLanDiscovery & DeviceStateReducer', () {
@@ -294,6 +323,51 @@ void main() {
       expect(cloud.connectionState, ConnectionState.cloud);
       expect(cloud.isAnyOn, isFalse);
       expect(cloud.power.watts, 45.0);
+
+      // Unchanged cloud status should short-circuit and return identical state
+      final cloudUnchanged = DeviceStateReducer.applyCloudStatus(
+        cloud,
+        cfg,
+        {'switch_1': false},
+        85,
+      );
+      expect(identical(cloudUnchanged, cloud), isTrue);
+    });
+
+    test('TuyaLanDiscovery rejects bad CRC32 and bad v3.5 suffix', () {
+      final plainJson =
+          utf8.encode('{"ip":"192.168.1.40","gwId":"g1","version":"3.1"}');
+      final plainFrame =
+          TuyaPacket.encodeV31(0, TuyaPacket.cmdUdp, plainJson, testKey);
+      final badCrc = Uint8List.fromList(plainFrame);
+      badCrc[badCrc.length - 6] ^= 0xFF;
+      expect(
+        TuyaLanDiscovery.parseUdpFrame(badCrc, encrypted: false),
+        isNull,
+      );
+
+      final aad = Uint8List(14);
+      final iv = Uint8List.fromList(List.generate(12, (i) => i + 3));
+      final v35Payload = Uint8List.fromList([
+        0, 0, 0, 0,
+        ...utf8.encode('{"ip":"192.168.1.42","gwId":"g3","version":"3.5"}'),
+      ]);
+      final cipherAndTag = TuyaCrypto.aesGcmEncrypt(
+        v35Payload,
+        TuyaCrypto.udpBroadcastKey,
+        iv,
+        aad: aad,
+      );
+      final badSuffixFrame = Uint8List(4 + 14 + 12 + cipherAndTag.length + 4);
+      TuyaPacket.writeIntBE(badSuffixFrame, 0, 0x00006699);
+      badSuffixFrame.setRange(4, 18, aad);
+      badSuffixFrame.setRange(18, 30, iv);
+      badSuffixFrame.setRange(30, 30 + cipherAndTag.length, cipherAndTag);
+      TuyaPacket.writeIntBE(badSuffixFrame, badSuffixFrame.length - 4, 0xDEADBEEF);
+      expect(
+        TuyaLanDiscovery.parseUdpFrame(badSuffixFrame, encrypted: true),
+        isNull,
+      );
     });
   });
 }

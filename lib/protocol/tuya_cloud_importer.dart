@@ -70,8 +70,8 @@ class TuyaCloudImporter {
         : '$accessId$accessToken$timestampMs$signStr';
     return TuyaCrypto.toHexString(
       TuyaCrypto.hmacSha256(
-        Uint8List.fromList(utf8.encode(payload)),
-        Uint8List.fromList(utf8.encode(accessSecret)),
+        utf8.encode(payload),
+        utf8.encode(accessSecret),
       ),
     ).toUpperCase();
   }
@@ -99,7 +99,7 @@ class TuyaCloudImporter {
       throw StateError('Token Tuya manquant');
     }
 
-    final devPath = '/v1.0/devices/$deviceId';
+    final devPath = '/v1.0/devices/${Uri.encodeComponent(deviceId)}';
     final devBody = await TuyaTransport.executeHttpRequest(
       method: 'GET',
       urlStr: '${region.baseUrl}$devPath',

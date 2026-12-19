@@ -24,6 +24,7 @@ abstract class DeviceController {
   void onForegroundResumed() {}
   void preWarm([int durationMs = defaultPreWarmMs]) {}
   void releaseWarmSocket() {}
+  void dispose() {}
 }
 
 class _WrongDeviceException implements Exception {
@@ -86,6 +87,8 @@ class TuyaLocalClient implements DeviceController {
   bool _refreshRequested = false;
   bool _warmReleaseAborted = false;
   bool _inWarmIdle = false;
+  bool _wakeupPending = false;
+  bool _disposed = false;
   int _consecutiveFailures = 0;
   int _seqCounter = 1;
   int _warmUntilMs = 0;
@@ -120,12 +123,33 @@ class TuyaLocalClient implements DeviceController {
   }
 
   @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _running = false;
+    _warmUntilMs = 0;
+    _pendingDps.clear();
+    _unackedDps = null;
+    _closeActiveSession();
+    _triggerWakeup();
+    _state.dispose();
+  }
+
+  void _setState(DeviceRuntimeState next) {
+    if (!_disposed) {
+      _state.value = next;
+    }
+  }
+
+  @override
   Future<void> setDps(Map<int, Object?> dps) async {
-    if (dps.isEmpty) return;
-    _state.value = DeviceStateReducer.applyOptimisticDps(
-      _state.value,
-      config,
-      dps,
+    if (dps.isEmpty || _disposed) return;
+    _setState(
+      DeviceStateReducer.applyOptimisticDps(
+        _state.value,
+        config,
+        dps,
+      ),
     );
     final now = _nowMs();
     _extendWarm(now + _postCommandWarmMs);
@@ -227,6 +251,10 @@ class TuyaLocalClient implements DeviceController {
   }
 
   Future<void> _awaitNextWakeup() async {
+    if (_wakeupPending) {
+      _wakeupPending = false;
+      return;
+    }
     _wakeup ??= Completer<void>();
     if (_isForegroundProvider()) {
       try {
@@ -244,7 +272,10 @@ class TuyaLocalClient implements DeviceController {
   void _triggerWakeup() {
     final w = _wakeup;
     if (w != null && !w.isCompleted) {
+      _wakeupPending = false;
       w.complete();
+    } else {
+      _wakeupPending = true;
     }
   }
 
@@ -323,7 +354,7 @@ class TuyaLocalClient implements DeviceController {
           );
           if (frame == null) break;
           _lastRadioActivityMs = _nowMs();
-          if (_handleIncomingFrame(frame, sessionKeys)) {
+          if (_handleIncomingFrame(frame, sessionKeys, expectJson: true)) {
             gotValid = true;
             break;
           }
@@ -413,27 +444,21 @@ class TuyaLocalClient implements DeviceController {
           frame = TuyaPacket.encodeV31(
             seq,
             TuyaPacket.cmdDpQuery,
-            Uint8List.fromList(
-              utf8.encode(TuyaJsonCodec.buildV31QueryJson(config.deviceId)),
-            ),
+            utf8.encode(TuyaJsonCodec.buildV31QueryJson(config.deviceId)),
             session.keys.keyBytes,
           );
         case TuyaProtocolVersion.v33:
           frame = TuyaPacket.encodeV33(
             seq,
             TuyaPacket.cmdDpQuery,
-            Uint8List.fromList(
-              utf8.encode(TuyaJsonCodec.buildQueryJson(config.deviceId, nowSec)),
-            ),
+            utf8.encode(TuyaJsonCodec.buildQueryJson(config.deviceId, nowSec)),
             session.keys.keyBytes,
           );
         case TuyaProtocolVersion.v34:
           frame = TuyaPacket.encodeV34(
             seq,
             TuyaPacket.cmdDpQueryNew,
-            Uint8List.fromList(
-              utf8.encode(TuyaJsonCodec.buildQueryJson(config.deviceId, nowSec)),
-            ),
+            utf8.encode(TuyaJsonCodec.buildQueryJson(config.deviceId, nowSec)),
             session.keys.keyBytes,
           );
       }
@@ -455,14 +480,12 @@ class TuyaLocalClient implements DeviceController {
       final seq = _nextSeq();
       final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       final isV34 = config.protocolVersion == TuyaProtocolVersion.v34;
-      final payload = Uint8List.fromList(
-        utf8.encode(
-          TuyaJsonCodec.buildControlJsonIntKeys(
-            config.deviceId,
-            dps,
-            nowSec,
-            isV34: isV34,
-          ),
+      final payload = utf8.encode(
+        TuyaJsonCodec.buildControlJsonIntKeys(
+          config.deviceId,
+          dps,
+          nowSec,
+          isV34: isV34,
         ),
       );
       final Uint8List frame;
@@ -513,31 +536,30 @@ class TuyaLocalClient implements DeviceController {
     });
   }
 
-  bool _handleIncomingFrame(Uint8List frame, TuyaKeyMaterial keys) {
+  bool _handleIncomingFrame(
+    Uint8List frame,
+    TuyaKeyMaterial keys, {
+    bool expectJson = false,
+  }) {
     final decoded = TuyaPacket.decode(
       frame,
       keys.keyBytes,
       config.protocolVersion,
     );
+    if (decoded.decryptionFailed) {
+      return false;
+    }
+
     final sentMs = _pendingSeqSentMs.remove(decoded.seqNo);
     final rttMs =
         sentMs != null ? (_nowMs() - sentMs).clamp(1, 999) : null;
 
-    if (decoded.returnCode == 0 &&
-        (decoded.seqNo == _lastControlSeq ||
-            decoded.cmd == TuyaPacket.cmdControl ||
-            decoded.cmd == TuyaPacket.cmdControlNew ||
-            decoded.cmd == TuyaPacket.cmdStatus)) {
-      _unackedDps = null;
-    }
-
     final jsonText = decoded.jsonText;
-    if (jsonText == null) {
-      return decoded.returnCode == 0;
-    }
+    final parsed =
+        jsonText != null ? TuyaJsonCodec.parseResponse(jsonText) : null;
 
-    final parsed = TuyaJsonCodec.parseResponse(jsonText);
-    if (parsed.devId != null &&
+    if (parsed != null &&
+        parsed.devId != null &&
         parsed.devId!.isNotEmpty &&
         config.deviceId.isNotEmpty &&
         parsed.devId != config.deviceId) {
@@ -545,40 +567,72 @@ class TuyaLocalClient implements DeviceController {
         'Appareil inattendu à ${config.ip} (reçu ${parsed.devId})',
       );
     }
+
+    if (decoded.returnCode == 0) {
+      if (decoded.seqNo == _lastControlSeq ||
+          decoded.cmd == TuyaPacket.cmdControl ||
+          decoded.cmd == TuyaPacket.cmdControlNew) {
+        _unackedDps = null;
+      } else if (decoded.cmd == TuyaPacket.cmdStatus &&
+          parsed != null &&
+          _unackedDps != null) {
+        final remaining = Map<int, Object?>.of(_unackedDps!);
+        for (final key in parsed.dps.keys) {
+          remaining.remove(key);
+        }
+        _unackedDps = remaining.isEmpty ? null : remaining;
+      }
+    }
+
+    if (parsed == null) {
+      if (expectJson) return false;
+      return decoded.returnCode == 0 && decoded.rawPayload.isEmpty;
+    }
+
     if (parsed.dps.isNotEmpty || rttMs != null) {
-      _state.value = DeviceStateReducer.applyLocalDps(
-        _state.value,
-        config,
-        parsed.dps,
-        rttMs,
+      _setState(
+        DeviceStateReducer.applyLocalDps(
+          _state.value,
+          config,
+          parsed.dps,
+          rttMs,
+        ),
       );
     }
     return true;
   }
 
   void _markConnected() {
+    if (_disposed) return;
     final cur = _state.value;
     if (cur.connectionState != ConnectionState.connected ||
         cur.errorMessage != null) {
-      _state.value = cur.copyWith(
-        connectionState: ConnectionState.connected,
-        errorMessage: null,
+      _setState(
+        cur.copyWith(
+          connectionState: ConnectionState.connected,
+          errorMessage: null,
+        ),
       );
     }
   }
 
   void _recordBurstFailure(Object? err) {
-    _pendingDps.clear();
     _unackedDps = null;
     _consecutiveFailures++;
-    if (_consecutiveFailures >= _failureOfflineThreshold) {
+    if (err is _WrongDeviceException ||
+        _consecutiveFailures >= _failureOfflineThreshold) {
+      _pendingDps.clear();
       if (_consecutiveFailures == _failureOfflineThreshold) {
         onWrongIpOrKey?.call();
       }
-      _state.value = _state.value.copyWith(
-        connectionState: ConnectionState.offline,
-        errorMessage: err?.toString() ?? 'Hors ligne',
-      );
+      if (!_disposed) {
+        _setState(
+          _state.value.copyWith(
+            connectionState: ConnectionState.offline,
+            errorMessage: err?.toString() ?? 'Hors ligne',
+          ),
+        );
+      }
     }
   }
 

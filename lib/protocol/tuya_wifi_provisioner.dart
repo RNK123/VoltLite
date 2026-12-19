@@ -234,9 +234,16 @@ class TuyaWifiProvisioner {
     required String password,
     required String token,
     int seqNo = 1,
-  }) {
-    final payload =
-        Uint8List.fromList(utf8.encode(buildApConfigJson(ssid, password, token)));
+  }) =>
+      _buildApConfigPacketFromPayload(
+        utf8.encode(buildApConfigJson(ssid, password, token)),
+        seqNo,
+      );
+
+  static Uint8List _buildApConfigPacketFromPayload(
+    Uint8List payload,
+    int seqNo,
+  ) {
     final totalLen = _headerSize + payload.length + _footerSize;
     final frame = Uint8List(totalLen);
     TuyaPacket.writeIntBE(frame, 0, _packetPrefix);
@@ -510,38 +517,52 @@ class TuyaWifiProvisioner {
             sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
           }
           sock.broadcastEnabled = true;
-          final sockSub = sock.listen((event) {
-            if (event != RawSocketEvent.read) return;
-            final dg = sock?.receive();
-            if (dg != null && isApAckPacket(dg.data)) {
-              apAckReceived = true;
-            }
-          });
+          final sockSub = sock.listen(
+            (event) {
+              if (event != RawSocketEvent.read) return;
+              Datagram? dg;
+              while ((dg = sock?.receive()) != null) {
+                if (isApAckPacket(dg!.data)) {
+                  apAckReceived = true;
+                }
+              }
+            },
+            onError: (_) {},
+          );
+          final apPayload = utf8.encode(
+            buildApConfigJson(ssid, request.password, compositeToken),
+          );
+          var currentGw = detectedGw;
+          List<InternetAddress> resolveTargets(String? gw) {
+            final strs = [
+              if (gw != null) gw,
+              ...defaultApTargets.where((t) => t != gw),
+            ];
+            return [
+              for (final t in strs)
+                if (InternetAddress.tryParse(t) case final addr?) addr,
+            ];
+          }
+
+          var targetAddrs = resolveTargets(currentGw);
           final endTime = DateTime.now()
               .add(Duration(milliseconds: request.apSendDurationMs));
           var seqNo = 1;
           while (DateTime.now().isBefore(endTime) &&
               !apAckReceived &&
               discoveredLan == null) {
-            final gw = await detectDeviceApGateway();
-            final targets = [
-              if (gw != null) gw,
-              ...defaultApTargets.where((t) => t != gw),
-            ];
-            final pkt = buildApConfigPacket(
-              ssid: ssid,
-              password: request.password,
-              token: compositeToken,
-              seqNo: seqNo++,
-            );
-            for (final target in targets) {
-              final addr = InternetAddress.tryParse(target);
-              if (addr != null) {
-                try {
-                  sock.send(pkt, addr, apUdpPort);
-                  packetsSent++;
-                } catch (_) {}
+            if (currentGw == null && seqNo % 4 == 0) {
+              currentGw = await detectDeviceApGateway();
+              if (currentGw != null) {
+                targetAddrs = resolveTargets(currentGw);
               }
+            }
+            final pkt = _buildApConfigPacketFromPayload(apPayload, seqNo++);
+            for (final addr in targetAddrs) {
+              try {
+                sock.send(pkt, addr, apUdpPort);
+                packetsSent++;
+              } catch (_) {}
             }
             yield PairingState(
               mode: PairingMode.ap,
@@ -549,7 +570,7 @@ class TuyaWifiProvisioner {
               statusMessage: apAckReceived
                   ? 'Configuration reçue par l\'appareil ! Reconnectez-vous à votre Wi-Fi…'
                   : 'Envoi de la configuration Wi-Fi ($packetsSent paquets)…',
-              detectedGatewayIp: gw ?? detectedGw,
+              detectedGatewayIp: currentGw ?? detectedGw,
               packetsSent: packetsSent,
               apAckReceived: apAckReceived,
             );
@@ -574,14 +595,22 @@ class TuyaWifiProvisioner {
           final bcast = InternetAddress(ezBroadcastAddress);
           final lengths =
               buildEzPacketLengths(ssid, request.password, compositeToken);
+          final maxEzLen = lengths.fold<int>(0, (m, v) => v > m ? v : m);
+          final ezBuffer = Uint8List(maxEzLen);
           final endTime = DateTime.now()
               .add(Duration(milliseconds: request.ezTimeoutMs));
           var lastPoll = DateTime.now();
 
           while (DateTime.now().isBefore(endTime)) {
             for (final len in lengths) {
-              sock.send(Uint8List(len), bcast, ezUdpPort);
-              packetsSent++;
+              try {
+                sock.send(
+                  Uint8List.sublistView(ezBuffer, 0, len),
+                  bcast,
+                  ezUdpPort,
+                );
+                packetsSent++;
+              } catch (_) {}
               await Future<void>.delayed(
                 const Duration(milliseconds: _ezInterPacketDelayMs),
               );
@@ -635,8 +664,12 @@ class TuyaWifiProvisioner {
             }
           }
         } finally {
-          sock?.close();
-          releaseLock?.call();
+          try {
+            sock?.close();
+          } catch (_) {}
+          try {
+            releaseLock?.call();
+          } catch (_) {}
         }
       }
 

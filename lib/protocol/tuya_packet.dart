@@ -13,6 +13,7 @@ class DecodedPacket {
     required this.returnCode,
     required this.rawPayload,
     this.jsonText,
+    this.decryptionFailed = false,
   });
 
   final int seqNo;
@@ -20,6 +21,7 @@ class DecodedPacket {
   final int returnCode;
   final Uint8List rawPayload;
   final String? jsonText;
+  final bool decryptionFailed;
 
   @override
   bool operator ==(Object other) =>
@@ -29,11 +31,18 @@ class DecodedPacket {
           cmd == other.cmd &&
           returnCode == other.returnCode &&
           listEquals(rawPayload, other.rawPayload) &&
-          jsonText == other.jsonText;
+          jsonText == other.jsonText &&
+          decryptionFailed == other.decryptionFailed;
 
   @override
-  int get hashCode =>
-      Object.hash(seqNo, cmd, returnCode, Object.hashAll(rawPayload), jsonText);
+  int get hashCode => Object.hash(
+        seqNo,
+        cmd,
+        returnCode,
+        Object.hashAll(rawPayload),
+        jsonText,
+        decryptionFailed,
+      );
 }
 
 class FrameBounds {
@@ -76,6 +85,7 @@ class TuyaPacket {
   static const int _hmacFooterSize = _hmacSize + _suffixSize;
   static const int _minFrameSize = headerSize + crcFooterSize;
   static const int _maxFrameBodyLen = 65536;
+  static const int maxFrameSize = headerSize + _maxFrameBodyLen;
   static const int _versionHeaderSize = 15;
   static const int _v31PrefixLen = 3;
   static const int _v31SigHexLen = 16;
@@ -89,10 +99,8 @@ class TuyaPacket {
   static final Uint8List _emptyBytes = Uint8List(0);
   static final Uint8List _header33 = _makeVersionHeader('3.3');
   static final Uint8List _header34 = _makeVersionHeader('3.4');
-  static final Uint8List _v31DataPrefix =
-      Uint8List.fromList(utf8.encode('data='));
-  static final Uint8List _v31LpvSep =
-      Uint8List.fromList(utf8.encode('||lpv=3.1||'));
+  static final Uint8List _v31DataPrefix = utf8.encode('data=');
+  static final Uint8List _v31LpvSep = utf8.encode('||lpv=3.1||');
 
   static Uint8List _makeVersionHeader(String version) {
     final out = Uint8List(_versionHeaderSize);
@@ -114,7 +122,7 @@ class TuyaPacket {
       });
     }
     final encrypted = TuyaCrypto.aesEcbEncrypt(payload, key);
-    final b64Bytes = Uint8List.fromList(utf8.encode(base64Encode(encrypted)));
+    final b64Bytes = utf8.encode(base64Encode(encrypted));
     return _buildCrcFrame(
       seqNo,
       cmd,
@@ -260,6 +268,15 @@ class TuyaPacket {
     }
 
     final decrypted = _decryptBody(frame, payloadStart, dataEnd, version, key);
+    if (decrypted == null) {
+      return DecodedPacket(
+        seqNo: seqNo,
+        cmd: cmd,
+        returnCode: returnCode,
+        rawPayload: _emptyBytes,
+        decryptionFailed: true,
+      );
+    }
     final jsonText =
         returnCode == 0 ? TuyaJsonCodec.trimAsciiJson(decrypted) : null;
     return DecodedPacket(
@@ -280,7 +297,7 @@ class TuyaPacket {
       }
       final length = readIntBE(buffer, pos + lengthFieldOffset);
       if (length < crcFooterSize || length > _maxFrameBodyLen) {
-        pos += 4;
+        pos += 1;
         continue;
       }
       final totalLen = headerSize + length;
@@ -294,10 +311,8 @@ class TuyaPacket {
     final bounds = findCompleteFrameBounds(buffer, buffer.length);
     if (bounds == null) return null;
     final end = bounds.start + bounds.length;
-    final frame = Uint8List.fromList(buffer.sublist(bounds.start, end));
-    final remaining = end == buffer.length
-        ? _emptyBytes
-        : Uint8List.fromList(buffer.sublist(end));
+    final frame = buffer.sublist(bounds.start, end);
+    final remaining = end == buffer.length ? _emptyBytes : buffer.sublist(end);
     return ExtractedFrame(frame, remaining);
   }
 
@@ -370,7 +385,7 @@ class TuyaPacket {
     }
   }
 
-  static Uint8List _decryptBody(
+  static Uint8List? _decryptBody(
     Uint8List frame,
     int payloadStart,
     int dataEnd,
@@ -389,10 +404,10 @@ class TuyaPacket {
             length: payloadLen,
           );
         } catch (_) {
-          dec = Uint8List.fromList(frame.sublist(payloadStart, dataEnd));
+          return null;
         }
         final shift = _versionHeaderShift(dec, 0, dec.length);
-        return shift > 0 ? Uint8List.fromList(dec.sublist(shift)) : dec;
+        return shift > 0 ? dec.sublist(shift) : dec;
 
       case TuyaProtocolVersion.v33:
         final shift = _versionHeaderShift(frame, payloadStart, payloadLen);
@@ -405,7 +420,7 @@ class TuyaPacket {
             length: payloadLen - shift,
           );
         } catch (_) {
-          return Uint8List.fromList(frame.sublist(encStart, dataEnd));
+          return null;
         }
 
       case TuyaProtocolVersion.v31:
@@ -414,7 +429,7 @@ class TuyaPacket {
             frame[payloadStart + 1] == _byteDot &&
             frame[payloadStart + 2] == _byteOne;
         if (!hasV31Tag) {
-          return Uint8List.fromList(frame.sublist(payloadStart, dataEnd));
+          return frame.sublist(payloadStart, dataEnd);
         }
         try {
           final b64Str = utf8.decode(
@@ -427,7 +442,7 @@ class TuyaPacket {
           final cipherBytes = base64Decode(b64Str);
           return TuyaCrypto.aesEcbDecrypt(cipherBytes, key);
         } catch (_) {
-          return Uint8List.fromList(frame.sublist(payloadStart, dataEnd));
+          return null;
         }
     }
   }

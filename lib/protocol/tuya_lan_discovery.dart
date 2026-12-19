@@ -13,6 +13,7 @@ class TuyaLanDiscovery {
   TuyaLanDiscovery._();
 
   static const int _prefixV35 = 0x00006699;
+  static const int _suffixV35 = 0x00009966;
   static const int udpPortPlain = 6666;
   static const int udpPortEncrypted = 6667;
   static const int _minUdpFrameSize = 24;
@@ -56,15 +57,16 @@ class TuyaLanDiscovery {
         sockets.add(sock);
         sock.listen((event) {
           if (event != RawSocketEvent.read || closed) return;
-          final dg = sock.receive();
-          if (dg == null) return;
-          final parsed = parseUdpFrame(
-            dg.data,
-            encrypted: encrypted,
-            fallbackIp: dg.address.address,
-          );
-          if (parsed != null && !controller.isClosed) {
-            controller.add(parsed);
+          Datagram? dg;
+          while ((dg = sock.receive()) != null) {
+            final parsed = parseUdpFrame(
+              dg!.data,
+              encrypted: encrypted,
+              fallbackIp: dg.address.address,
+            );
+            if (parsed != null && !controller.isClosed) {
+              controller.add(parsed);
+            }
           }
         }, onError: (_) {});
       } catch (_) {}
@@ -127,9 +129,16 @@ class TuyaLanDiscovery {
       return null;
     }
 
-    final payloadEnd =
-        TuyaPacket.headerSize + length - TuyaPacket.crcFooterSize;
+    final frameEnd = TuyaPacket.headerSize + length;
+    final suffixOffset = frameEnd - 4;
+    if (TuyaPacket.readIntBE(data, suffixOffset) != TuyaPacket.suffix) {
+      return null;
+    }
+    final payloadEnd = frameEnd - TuyaPacket.crcFooterSize;
     if (payloadEnd <= _udpHeaderNoRc) return null;
+    final expectedCrc = TuyaPacket.readIntBE(data, payloadEnd);
+    final actualCrc = TuyaCrypto.crc32(data, offset: 0, length: payloadEnd);
+    if (expectedCrc != actualCrc) return null;
 
     final preferNoRc = encrypted &&
         (payloadEnd - _udpHeaderNoRc) % _aesBlockSize == 0 &&
@@ -220,7 +229,7 @@ class TuyaLanDiscovery {
     required String localKey,
     TuyaProtocolVersion? preferredVersion,
   }) async {
-    if (localKey.length < TuyaTransport.localKeyLen) return null;
+    if (utf8.encode(localKey).length < TuyaTransport.localKeyLen) return null;
     final keys = TuyaKeyMaterial.fromLocalKey(localKey);
     final order = buildVersionProbeOrder(preferredVersion);
     for (final version in order) {
@@ -258,7 +267,7 @@ class TuyaLanDiscovery {
         frame: TuyaPacket.encodeV31(
           1,
           TuyaPacket.cmdDpQuery,
-          Uint8List.fromList(utf8.encode(TuyaJsonCodec.buildV31QueryJson(deviceId))),
+          utf8.encode(TuyaJsonCodec.buildV31QueryJson(deviceId)),
           keys.keyBytes,
         ),
         validate: (decoded) {
@@ -282,9 +291,7 @@ class TuyaLanDiscovery {
       frame: TuyaPacket.encodeV33(
         1,
         TuyaPacket.cmdDpQuery,
-        Uint8List.fromList(
-          utf8.encode(TuyaJsonCodec.buildQueryJson(deviceId, nowSec)),
-        ),
+        utf8.encode(TuyaJsonCodec.buildQueryJson(deviceId, nowSec)),
         keys.keyBytes,
       ),
       validate: (decoded) => decoded.jsonText != null,
@@ -351,7 +358,7 @@ class TuyaLanDiscovery {
         TuyaPacket.encodeV34(
           seq++,
           TuyaPacket.cmdDpQueryNew,
-          Uint8List.fromList(utf8.encode(query)),
+          utf8.encode(query),
           sessKeys.keyBytes,
         ),
       );
@@ -380,13 +387,26 @@ class TuyaLanDiscovery {
     String? fallbackIp,
   ) {
     if (dataLength < _v35MinFrameSize) return null;
+    if (TuyaPacket.readIntBE(data, dataLength - 4) != _suffixV35) return null;
+    final declaredLen = TuyaPacket.readIntBE(data, 14);
+    final int cipherLen;
+    if (declaredLen > 0) {
+      if (declaredLen < _v35IvLen + 16 ||
+          _v35IvOffset + declaredLen + 4 > dataLength) {
+        return null;
+      }
+      cipherLen = declaredLen - _v35IvLen;
+    } else {
+      cipherLen = dataLength - _v35Overhead;
+      if (cipherLen < 16) return null;
+    }
     try {
       final plain = TuyaCrypto.aesGcmDecrypt(
         data,
         TuyaCrypto.udpBroadcastKey,
         data,
         offset: _v35CipherOffset,
-        length: dataLength - _v35Overhead,
+        length: cipherLen,
         ivOffset: _v35IvOffset,
         ivLength: _v35IvLen,
         aad: data,

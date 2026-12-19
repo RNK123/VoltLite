@@ -228,19 +228,10 @@ class PhoneSyncClient {
     int connectTimeoutMs,
   ) async {
     try {
-      final sock = await Socket.connect(
-        ip,
-        port,
-        timeout: Duration(milliseconds: connectTimeoutMs),
-      );
-      sock.destroy();
-    } catch (_) {
-      return null;
-    }
-    try {
       final body = await _httpGetText(
         'http://$ip:$port/info',
         _httpInfoReadTimeoutMs,
+        connectTimeoutMs: connectTimeoutMs,
       );
       return parseInfoJson(body, fallbackIp: ip, fallbackPort: port);
     } catch (_) {
@@ -266,15 +257,17 @@ class PhoneSyncClient {
 
       final sub = sock.listen((event) {
         if (event != RawSocketEvent.read || isCancelled()) return;
-        final dg = sock?.receive();
-        if (dg == null) return;
-        final payload = utf8.decode(dg.data, allowMalformed: true);
-        final peer = parseInfoJson(
-          payload,
-          fallbackIp: dg.address.address,
-          fallbackPort: udpPort,
-        );
-        if (peer != null) onFound(peer);
+        Datagram? dg;
+        while ((dg = sock?.receive()) != null) {
+          final payload = utf8.decode(dg!.data, allowMalformed: true);
+          final peer = parseInfoJson(
+            payload,
+            fallbackIp: dg.address.address,
+            fallbackPort: udpPort,
+            allowPortOverride: true,
+          );
+          if (peer != null) onFound(peer);
+        }
       }, onError: (_) {});
 
       const pulseDelays = [0, 450, 550];
@@ -383,16 +376,22 @@ class PhoneSyncClient {
     String payload, {
     required String fallbackIp,
     required int fallbackPort,
+    bool allowPortOverride = false,
   }) {
     try {
       final obj = jsonDecode(payload);
       if (obj is! Map || obj['app'] != 'VoltLite') return null;
-      final ipRaw = obj['ip']?.toString().trim() ?? '';
-      final ip = ipRaw.isNotEmpty ? ipRaw : fallbackIp;
-      if (ip.trim().isEmpty) return null;
+      final ip = fallbackIp.trim();
+      if (ip.isEmpty) return null;
+      if (!TuyaTransport.isPrivateLanIp(ip) && ip != '127.0.0.1') return null;
       final portRaw = (obj['port'] as num?)?.toInt();
-      final port =
-          (portRaw != null && portRaw >= 1 && portRaw <= 65535) ? portRaw : fallbackPort;
+      final port = (allowPortOverride &&
+              portRaw != null &&
+              portRaw >= 1 &&
+              portRaw <= 65535)
+          ? portRaw
+          : fallbackPort;
+      if (port < 1 || port > 65535) return null;
       final count = ((obj['deviceCount'] as num?)?.toInt() ?? 0).clamp(0, 99999);
       final rawNames = obj['names'];
       final names = rawNames is List
@@ -424,14 +423,17 @@ class PhoneSyncClient {
     return targets.values.toList();
   }
 
-  static Future<String> _httpGetText(String urlStr, int readTimeoutMs) async {
+  static Future<String> _httpGetText(
+    String urlStr,
+    int readTimeoutMs, {
+    int connectTimeoutMs = _httpConnectTimeoutMs,
+  }) async {
     final client = HttpClient()
-      ..connectionTimeout =
-          const Duration(milliseconds: _httpConnectTimeoutMs);
+      ..connectionTimeout = Duration(milliseconds: connectTimeoutMs);
     try {
       final req = await client
           .getUrl(Uri.parse(urlStr))
-          .timeout(const Duration(milliseconds: _httpConnectTimeoutMs));
+          .timeout(Duration(milliseconds: connectTimeoutMs));
       req.followRedirects = false;
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       req.headers.set(HttpHeaders.connectionHeader, 'close');

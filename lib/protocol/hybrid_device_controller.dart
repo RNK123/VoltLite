@@ -47,7 +47,10 @@ class HybridDeviceController implements DeviceController {
   TuyaLocalClient? _localClient;
   VoidCallback? _localListener;
   bool _cloudLoopRunning = false;
+  int _cloudLoopGeneration = 0;
+  bool _cloudWakeupPending = false;
   bool _disposed = false;
+  bool _stateDisposed = false;
   Completer<void>? _cloudWakeup;
 
   @override
@@ -55,6 +58,7 @@ class HybridDeviceController implements DeviceController {
 
   @override
   Future<void> connect() async {
+    if (_stateDisposed) return;
     _disposed = false;
     final client = _localClient;
     if (client != null) {
@@ -79,6 +83,7 @@ class HybridDeviceController implements DeviceController {
   Future<void> disconnect() async {
     _disposed = true;
     _cloudLoopRunning = false;
+    _cloudLoopGeneration++;
     _triggerCloudWakeup();
     final client = _localClient;
     if (client != null) {
@@ -91,12 +96,39 @@ class HybridDeviceController implements DeviceController {
   }
 
   @override
+  void dispose() {
+    if (_stateDisposed) return;
+    _stateDisposed = true;
+    _disposed = true;
+    _cloudLoopRunning = false;
+    _cloudLoopGeneration++;
+    _triggerCloudWakeup();
+    final client = _localClient;
+    if (client != null) {
+      if (_localListener != null) {
+        client.state.removeListener(_localListener!);
+        _localListener = null;
+      }
+      client.dispose();
+    }
+    _state.dispose();
+  }
+
+  void _setState(DeviceRuntimeState next) {
+    if (!_stateDisposed) {
+      _state.value = next;
+    }
+  }
+
+  @override
   Future<void> setDps(Map<int, Object?> dps) async {
-    if (dps.isEmpty) return;
-    _state.value = DeviceStateReducer.applyOptimisticDps(
-      _state.value,
-      config,
-      dps,
+    if (dps.isEmpty || _stateDisposed) return;
+    _setState(
+      DeviceStateReducer.applyOptimisticDps(
+        _state.value,
+        config,
+        dps,
+      ),
     );
 
     if (_canUseLocalClient()) {
@@ -176,36 +208,48 @@ class HybridDeviceController implements DeviceController {
   void _ensureLocalObserver(TuyaLocalClient client) {
     if (_localListener != null) return;
     _localListener = () {
+      if (_stateDisposed) return;
       final lanState = client.state.value;
       if (lanState.connectionState == ConnectionState.connected ||
           _state.value.connectionState != ConnectionState.cloud) {
-        _state.value = lanState;
+        _setState(lanState);
       }
     };
     client.state.addListener(_localListener!);
   }
 
   void _ensureCloudPoller() {
-    if (_cloudLoopRunning) return;
+    if (_cloudLoopRunning || _stateDisposed) return;
     _cloudLoopRunning = true;
-    unawaited(_runCloudLoop());
+    final gen = ++_cloudLoopGeneration;
+    unawaited(_runCloudLoop(gen));
   }
 
-  Future<void> _runCloudLoop() async {
+  Future<void> _runCloudLoop(int generation) async {
     try {
       if (_localClient != null) {
         await Future<void>.delayed(
           const Duration(milliseconds: _cloudInitialDelayMs),
         );
       }
-      while (!_disposed && _cloudLoopRunning) {
+      while (!_disposed &&
+          _cloudLoopRunning &&
+          _cloudLoopGeneration == generation) {
         if (_isForegroundProvider() &&
             !_localOnlyProvider() &&
             _localClient?.state.value.connectionState !=
                 ConnectionState.connected) {
           await _fetchCloudStatus();
         }
-        if (_disposed || !_cloudLoopRunning) break;
+        if (_disposed ||
+            !_cloudLoopRunning ||
+            _cloudLoopGeneration != generation) {
+          break;
+        }
+        if (_cloudWakeupPending) {
+          _cloudWakeupPending = false;
+          continue;
+        }
         _cloudWakeup ??= Completer<void>();
         if (_isForegroundProvider()) {
           try {
@@ -220,13 +264,20 @@ class HybridDeviceController implements DeviceController {
         _cloudWakeup = null;
       }
     } finally {
-      _cloudLoopRunning = false;
+      if (_cloudLoopGeneration == generation) {
+        _cloudLoopRunning = false;
+      }
     }
   }
 
   void _triggerCloudWakeup() {
     final w = _cloudWakeup;
-    if (w != null && !w.isCompleted) w.complete();
+    if (w != null && !w.isCompleted) {
+      _cloudWakeupPending = false;
+      w.complete();
+    } else {
+      _cloudWakeupPending = true;
+    }
   }
 
   Future<void> _fetchCloudStatus() async {

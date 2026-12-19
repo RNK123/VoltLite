@@ -14,12 +14,18 @@ class TuyaCrypto {
   static const int _v31SigEndByte = 12;
 
   static const String hexChars = '0123456789abcdef';
-  static final Uint8List _hexBytes = Uint8List.fromList(utf8.encode(hexChars));
+  static final Uint8List _hexBytes = utf8.encode(hexChars);
 
   static final Random secureRandom = Random.secure();
 
-  static final Uint8List udpBroadcastKey =
-      md5(Uint8List.fromList(utf8.encode(_udpKeySeed)));
+  static final Uint8List udpBroadcastKey = md5(utf8.encode(_udpKeySeed));
+
+  static final Uint8List _emptyAad = Uint8List(0);
+  static final PaddedBlockCipherImpl _aesEcbCipher = PaddedBlockCipherImpl(
+    PKCS7Padding(),
+    ECBBlockCipher(AESEngine()),
+  );
+  static final GCMBlockCipher _aesGcmCipher = GCMBlockCipher(AESEngine());
 
   static final Uint32List _crc32Table = _buildCrc32Table();
 
@@ -50,17 +56,14 @@ class TuyaCrypto {
     int? length,
   }) {
     final slice = _slice(data, offset, length);
-    final cipher = PaddedBlockCipherImpl(
-      PKCS7Padding(),
-      ECBBlockCipher(AESEngine()),
-    )..init(
-        true,
-        PaddedBlockCipherParameters<CipherParameters, CipherParameters?>(
-          KeyParameter(key),
-          null,
-        ),
-      );
-    return cipher.process(slice);
+    _aesEcbCipher.init(
+      true,
+      PaddedBlockCipherParameters<CipherParameters, CipherParameters?>(
+        KeyParameter(key),
+        null,
+      ),
+    );
+    return _aesEcbCipher.process(slice);
   }
 
   static Uint8List aesEcbDecrypt(
@@ -70,17 +73,14 @@ class TuyaCrypto {
     int? length,
   }) {
     final slice = _slice(data, offset, length);
-    final cipher = PaddedBlockCipherImpl(
-      PKCS7Padding(),
-      ECBBlockCipher(AESEngine()),
-    )..init(
-        false,
-        PaddedBlockCipherParameters<CipherParameters, CipherParameters?>(
-          KeyParameter(key),
-          null,
-        ),
-      );
-    return cipher.process(slice);
+    _aesEcbCipher.init(
+      false,
+      PaddedBlockCipherParameters<CipherParameters, CipherParameters?>(
+        KeyParameter(key),
+        null,
+      ),
+    );
+    return _aesEcbCipher.process(slice);
   }
 
   static Uint8List aesGcmEncrypt(
@@ -89,17 +89,16 @@ class TuyaCrypto {
     Uint8List iv, {
     Uint8List? aad,
   }) {
-    final cipher = GCMBlockCipher(AESEngine())
-      ..init(
-        true,
-        AEADParameters(
-          KeyParameter(key),
-          gcmTagBits,
-          iv,
-          aad ?? Uint8List(0),
-        ),
-      );
-    return cipher.process(plain);
+    _aesGcmCipher.init(
+      true,
+      AEADParameters(
+        KeyParameter(key),
+        gcmTagBits,
+        iv,
+        aad ?? _emptyAad,
+      ),
+    );
+    return _aesGcmCipher.process(plain);
   }
 
   static Uint8List aesGcmDecrypt(
@@ -117,13 +116,12 @@ class TuyaCrypto {
     final ctSlice = _slice(cipherAndTag, offset, length);
     final ivSlice = _slice(iv, ivOffset, ivLength);
     final aadSlice =
-        aad == null ? Uint8List(0) : _slice(aad, aadOffset, aadLength);
-    final cipher = GCMBlockCipher(AESEngine())
-      ..init(
-        false,
-        AEADParameters(KeyParameter(key), gcmTagBits, ivSlice, aadSlice),
-      );
-    return cipher.process(ctSlice);
+        aad == null ? _emptyAad : _slice(aad, aadOffset, aadLength);
+    _aesGcmCipher.init(
+      false,
+      AEADParameters(KeyParameter(key), gcmTagBits, ivSlice, aadSlice),
+    );
+    return _aesGcmCipher.process(ctSlice);
   }
 
   static int crc32(Uint8List data, {int offset = 0, int? length}) {
@@ -160,17 +158,14 @@ class TuyaCrypto {
     Uint8List dest,
     int destOffset,
   ) {
-    final combined =
-        Uint8List(part1.length + part2.length + part3.length + part4.length);
-    var pos = 0;
-    combined.setRange(pos, pos + part1.length, part1);
-    pos += part1.length;
-    combined.setRange(pos, pos + part2.length, part2);
-    pos += part2.length;
-    combined.setRange(pos, pos + part3.length, part3);
-    pos += part3.length;
-    combined.setRange(pos, pos + part4.length, part4);
-    final digest = md5(combined);
+    final sink = _SingleDigestSink();
+    final input = crypto.md5.startChunkedConversion(sink);
+    input.add(part1);
+    input.add(part2);
+    input.add(part3);
+    input.add(part4);
+    input.close();
+    final digest = sink.value!.bytes;
     var out = destOffset;
     for (var i = _v31SigStartByte; i < _v31SigEndByte; i++) {
       final b = digest[i];
@@ -214,4 +209,14 @@ class TuyaCrypto {
     if (offset == 0 && len == data.length) return data;
     return Uint8List.sublistView(data, offset, offset + len);
   }
+}
+
+class _SingleDigestSink implements Sink<crypto.Digest> {
+  crypto.Digest? value;
+
+  @override
+  void add(crypto.Digest data) => value = data;
+
+  @override
+  void close() {}
 }

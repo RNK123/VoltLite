@@ -146,6 +146,17 @@ class DeviceStateReducer {
       _ => current.shutterMoving,
     };
 
+    if (current.connectionState == ConnectionState.cloud &&
+        current.latencyMs == rttMs &&
+        current.errorMessage == null &&
+        identical(updatedChannels, current.channelStates) &&
+        identical(updatedCountdowns, current.countdownSeconds) &&
+        identical(updatedPower, current.power) &&
+        shutterPos == current.shutterPosition &&
+        shutterDir == current.shutterMoving) {
+      return current;
+    }
+
     return current.copyWith(
       connectionState: ConnectionState.cloud,
       latencyMs: rttMs,

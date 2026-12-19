@@ -22,6 +22,10 @@ void main() {
       expect(TuyaTransport.isPrivateLanIp('172.32.0.1'), isFalse);
       expect(TuyaTransport.isPrivateLanIp('8.8.8.8'), isFalse);
       expect(TuyaTransport.isPrivateLanIp(''), isFalse);
+      expect(TuyaTransport.isPrivateLanIp('192.168.1.999'), isFalse);
+      expect(TuyaTransport.isPrivateLanIp('10.0.0.abc'), isFalse);
+      expect(TuyaTransport.isPrivateLanIp('192.168.1'), isFalse);
+      expect(TuyaTransport.isPrivateLanIp('10.1.2.3.4'), isFalse);
     });
 
     test('isIgnoredInterfaceName filters VPN, Docker, cellular interfaces', () {
@@ -116,6 +120,33 @@ IP address       HW type     Flags       HW address            Mask     Device
       );
       expect(discovered.length, 1);
       expect(discovered.first.port, session.port);
+    });
+
+    test('parseInfoJson prevents SSRF/host spoofing and rejects public IPs', () {
+      final spoofedPayload = jsonEncode({
+        'app': 'VoltLite',
+        'ip': '169.254.169.254',
+        'port': 80,
+        'deviceCount': 2,
+        'names': ['A'],
+      });
+      final peer = PhoneSyncClient.parseInfoJson(
+        spoofedPayload,
+        fallbackIp: '192.168.1.50',
+        fallbackPort: 47832,
+      );
+      expect(peer, isNotNull);
+      expect(peer!.ip, '192.168.1.50');
+      expect(peer.port, 47832);
+
+      expect(
+        PhoneSyncClient.parseInfoJson(
+          spoofedPayload,
+          fallbackIp: '8.8.8.8',
+          fallbackPort: 47832,
+        ),
+        isNull,
+      );
     });
   });
 

@@ -27,7 +27,9 @@ class SocketFrameReader {
   SocketFrameReader(this._socket) {
     _sub = _socket.listen(
       (chunk) {
-        _buffer.add(chunk);
+        if (chunk.isNotEmpty) {
+          _appendChunk(chunk);
+        }
         final c = _dataReady;
         if (c != null && !c.isCompleted) {
           _dataReady = null;
@@ -55,34 +57,73 @@ class SocketFrameReader {
     );
   }
 
+  static const int _initialCapacity = 2048;
+
   final Socket _socket;
   late final StreamSubscription<Uint8List> _sub;
-  final BytesBuilder _buffer = BytesBuilder(copy: false);
+  Uint8List _buf = Uint8List(_initialCapacity);
+  int _readPos = 0;
+  int _writePos = 0;
   Completer<void>? _dataReady;
   bool _closed = false;
   Object? _error;
 
   bool get isClosed => _closed;
 
+  void _appendChunk(Uint8List chunk) {
+    final len = chunk.length;
+    if (_buf.length - _writePos < len) {
+      final activeLen = _writePos - _readPos;
+      if (_readPos > 0 && _buf.length - activeLen >= len) {
+        _buf.setRange(0, activeLen, _buf, _readPos);
+        _readPos = 0;
+        _writePos = activeLen;
+      } else {
+        var newCap = _buf.length * 2;
+        while (newCap < activeLen + len) {
+          newCap *= 2;
+        }
+        final next = Uint8List(newCap);
+        if (activeLen > 0) {
+          next.setRange(0, activeLen, _buf, _readPos);
+        }
+        _buf = next;
+        _readPos = 0;
+        _writePos = activeLen;
+      }
+    }
+    _buf.setRange(_writePos, _writePos + len, chunk);
+    _writePos += len;
+  }
+
   Future<Uint8List?> readNextFrame(Duration timeout) async {
     final deadline = DateTime.now().add(timeout);
     while (true) {
-      final current = _buffer.toBytes();
-      if (current.isNotEmpty) {
-        final bounds = TuyaPacket.findCompleteFrameBounds(current, current.length);
+      final available = _writePos - _readPos;
+      if (available > 0) {
+        final view = Uint8List.sublistView(_buf, _readPos, _writePos);
+        final bounds = TuyaPacket.findCompleteFrameBounds(view, available);
         if (bounds != null) {
-          final end = bounds.start + bounds.length;
-          final frame = Uint8List.fromList(current.sublist(bounds.start, end));
-          _buffer.clear();
-          if (end < current.length) {
-            _buffer.add(current.sublist(end));
+          final frameStart = _readPos + bounds.start;
+          final frameEnd = frameStart + bounds.length;
+          final frame = _buf.sublist(frameStart, frameEnd);
+          _readPos = frameEnd;
+          if (_readPos == _writePos) {
+            _readPos = 0;
+            _writePos = 0;
           }
           return frame;
         }
-        if (current.length > 65536) {
-          final trimmed = TuyaTransport.compactOrTrimGarbageBytes(current);
-          _buffer.clear();
-          if (trimmed.isNotEmpty) _buffer.add(trimmed);
+        if (available > TuyaPacket.maxFrameSize) {
+          final trimmed = TuyaTransport.compactOrTrimGarbageBytes(view);
+          if (trimmed.isNotEmpty) {
+            _buf.setRange(0, trimmed.length, trimmed);
+            _readPos = 0;
+            _writePos = trimmed.length;
+          } else {
+            _readPos = 0;
+            _writePos = 0;
+          }
         }
       }
       if (_error != null) throw _error!;
@@ -161,16 +202,19 @@ class TuyaTransport {
   static bool isPrivateLanIp(String ip) {
     final trimmed = ip.trim();
     if (trimmed.isEmpty) return false;
-    if (trimmed.startsWith('192.168.') || trimmed.startsWith('10.')) {
-      return true;
+    final parts = trimmed.split('.');
+    if (parts.length != 4) return false;
+    final octets = List<int>.filled(4, 0);
+    for (var i = 0; i < 4; i++) {
+      final v = int.tryParse(parts[i]);
+      if (v == null || v < 0 || v > 255) return false;
+      octets[i] = v;
     }
-    if (trimmed.startsWith('172.')) {
-      final dotIdx = trimmed.indexOf('.', 4);
-      final endIdx = dotIdx > 4 ? dotIdx : trimmed.length;
-      final secondOctet = int.tryParse(trimmed.substring(4, endIdx));
-      if (secondOctet == null) return false;
-      return secondOctet >= _private172Min && secondOctet <= _private172Max;
-    }
+    final a = octets[0];
+    final b = octets[1];
+    if (a == 10) return true;
+    if (a == 192 && b == 168) return true;
+    if (a == 172 && b >= _private172Min && b <= _private172Max) return true;
     return false;
   }
 
@@ -276,11 +320,11 @@ class TuyaTransport {
     final len = readBuf.length;
     for (var i = 1; i <= len - 4; i++) {
       if (TuyaPacket.readIntBE(readBuf, i) == TuyaPacket.prefix) {
-        return Uint8List.fromList(readBuf.sublist(i));
+        return readBuf.sublist(i);
       }
     }
     if (len >= _minPrefixTail) {
-      return Uint8List.fromList(readBuf.sublist(len - _minPrefixTail));
+      return readBuf.sublist(len - _minPrefixTail);
     }
     return Uint8List(0);
   }
@@ -312,16 +356,21 @@ class TuyaTransport {
       }
       final frame = await reader.readNextFrame(rem);
       if (frame == null) throw StateError('Négociation 3.4 interrompue');
-      final decoded = TuyaPacket.decode(
-        frame,
-        baseKeys.keyBytes,
-        TuyaProtocolVersion.v34,
-      );
-      if (decoded.cmd == TuyaPacket.cmdSessKeyNegResp &&
-          decoded.rawPayload.length >= v34NonceLen) {
-        remoteNonce = Uint8List.fromList(
-          decoded.rawPayload.sublist(0, v34NonceLen),
+      DecodedPacket decoded;
+      try {
+        decoded = TuyaPacket.decode(
+          frame,
+          baseKeys.keyBytes,
+          TuyaProtocolVersion.v34,
         );
+      } catch (_) {
+        continue;
+      }
+      if (decoded.returnCode == 0 &&
+          !decoded.decryptionFailed &&
+          decoded.cmd == TuyaPacket.cmdSessKeyNegResp &&
+          decoded.rawPayload.length >= v34NonceLen) {
+        remoteNonce = decoded.rawPayload.sublist(0, v34NonceLen);
       }
     }
 
@@ -344,7 +393,7 @@ class TuyaTransport {
       xored[i] = localNonce[i] ^ remoteNonce[i];
     }
     final encrypted = TuyaCrypto.aesEcbEncrypt(xored, baseKeys.keyBytes);
-    final sessionKey = Uint8List.fromList(encrypted.sublist(0, localKeyLen));
+    final sessionKey = encrypted.sublist(0, localKeyLen);
     return TuyaKeyMaterial.fromRawKey(sessionKey);
   }
 
@@ -373,6 +422,9 @@ class TuyaTransport {
     }
   }
 
+  static final HttpClient _sharedHttpClient = HttpClient()
+    ..idleTimeout = const Duration(seconds: 15);
+
   static Future<String> executeHttpRequest({
     required String method,
     required String urlStr,
@@ -380,28 +432,31 @@ class TuyaTransport {
     String? body,
     int timeoutMs = 8000,
   }) async {
-    final client = HttpClient()
-      ..connectionTimeout = Duration(milliseconds: timeoutMs);
-    try {
-      final uri = Uri.parse(urlStr);
-      final req = await client
-          .openUrl(method, uri)
-          .timeout(Duration(milliseconds: timeoutMs));
-      headers.forEach((k, v) => req.headers.set(k, v));
-      if (body != null) {
-        req.headers.set(
-          HttpHeaders.contentTypeHeader,
-          'application/json; charset=utf-8',
-        );
-        req.add(utf8.encode(body));
+    final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs));
+    Duration remaining() {
+      final rem = deadline.difference(DateTime.now());
+      if (rem <= Duration.zero) {
+        throw TimeoutException('HTTP request timed out');
       }
-      final resp = await req.close().timeout(Duration(milliseconds: timeoutMs));
-      return await resp
-          .transform(utf8.decoder)
-          .join()
-          .timeout(Duration(milliseconds: timeoutMs));
-    } finally {
-      client.close(force: true);
+      return rem;
     }
+
+    final uri = Uri.parse(urlStr);
+    final req = await _sharedHttpClient
+        .openUrl(method, uri)
+        .timeout(remaining());
+    headers.forEach((k, v) => req.headers.set(k, v));
+    if (body != null) {
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/json; charset=utf-8',
+      );
+      req.add(utf8.encode(body));
+    }
+    final resp = await req.close().timeout(remaining());
+    return await resp
+        .transform(utf8.decoder)
+        .join()
+        .timeout(remaining());
   }
 }

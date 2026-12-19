@@ -125,19 +125,26 @@ class PhoneSyncServer {
       _udpSocket = udp;
       udp.listen((event) {
         if (event != RawSocketEvent.read || !_running) return;
-        final dg = udp.receive();
-        if (dg == null) return;
-        final msg = utf8.decode(dg.data, allowMalformed: true).trim();
-        if (msg == _discoverMagic) {
-          final (count, names) = infoProvider();
-          final reply = _buildInfoJson(count, names, ip: ip, port: tcpPort);
-          udp.send(utf8.encode(reply), dg.address, dg.port);
+        Datagram? dg;
+        while ((dg = udp.receive()) != null) {
+          final msg = utf8.decode(dg!.data, allowMalformed: true).trim();
+          if (msg == _discoverMagic) {
+            try {
+              final (count, names) = infoProvider();
+              final reply = _buildInfoJson(count, names, ip: ip, port: tcpPort);
+              udp.send(utf8.encode(reply), dg.address, dg.port);
+            } catch (_) {}
+          }
         }
       }, onError: (_) {});
     } catch (_) {
-      _udpSocket?.close();
+      try {
+        _udpSocket?.close();
+      } catch (_) {}
       _udpSocket = null;
-      _releaseLock?.call();
+      try {
+        _releaseLock?.call();
+      } catch (_) {}
       _releaseLock = null;
     }
   }
