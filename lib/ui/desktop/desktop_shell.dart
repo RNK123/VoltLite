@@ -34,10 +34,34 @@ class _DesktopShellState extends State<DesktopShell> {
   String? _selectedDeviceId;
 
   @override
+  void initState() {
+    super.initState();
+    widget.viewModel.addListener(_onViewModelChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant DesktopShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.viewModel != widget.viewModel) {
+      oldWidget.viewModel.removeListener(_onViewModelChanged);
+      widget.viewModel.addListener(_onViewModelChanged);
+      _onViewModelChanged();
+    }
+  }
+
+  @override
   void dispose() {
+    widget.viewModel.removeListener(_onViewModelChanged);
     _searchCtrl.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  void _onViewModelChanged() {
+    if (_selectedDeviceId != null &&
+        widget.viewModel.findDevice(_selectedDeviceId!) == null) {
+      _selectedDeviceId = null;
+    }
   }
 
   void _selectDevice(String deviceId) {
@@ -110,6 +134,7 @@ class _DesktopShellState extends State<DesktopShell> {
         ],
       ),
     );
+    if (!mounted) return;
     if (confirmed == true) {
       if (_selectedDeviceId == config.id) {
         setState(() => _selectedDeviceId = null);
@@ -128,13 +153,12 @@ class _DesktopShellState extends State<DesktopShell> {
     }
   }
 
-  bool _matchesQuery(DeviceConfig d, String q) {
-    if (q.isEmpty) return true;
-    final lower = q.toLowerCase();
-    if (d.name.toLowerCase().contains(lower)) return true;
-    if (d.room.toLowerCase().contains(lower)) return true;
+  bool _matchesQuery(DeviceConfig d, String normalizedQuery) {
+    if (normalizedQuery.isEmpty) return true;
+    if (d.name.toLowerCase().contains(normalizedQuery)) return true;
+    if (d.room.toLowerCase().contains(normalizedQuery)) return true;
     for (final ch in d.channels) {
-      if (ch.name.toLowerCase().contains(lower)) return true;
+      if (ch.name.toLowerCase().contains(normalizedQuery)) return true;
     }
     return false;
   }
@@ -194,6 +218,16 @@ class _DesktopShellState extends State<DesktopShell> {
                       },
                     )
                   : null;
+
+              final normalizedQuery = _searchQuery.trim().toLowerCase();
+              final filtered = devices.where((d) {
+                if (rooms.length > 1 &&
+                    selectedRoom != null &&
+                    d.room != selectedRoom) {
+                  return false;
+                }
+                return _matchesQuery(d, normalizedQuery);
+              }).toList();
 
               return LayoutBuilder(
                 builder: (context, constraints) {
@@ -259,30 +293,15 @@ class _DesktopShellState extends State<DesktopShell> {
                                       viewModel: vm,
                                     ),
                                   )
-                                : ValueListenableBuilder<
-                                    Map<String, DeviceRuntimeState>>(
-                                    valueListenable: vm.runtimeStates,
-                                    builder: (context, states, _) {
-                                      final filtered = devices.where((d) {
-                                        if (rooms.length > 1 &&
-                                            selectedRoom != null &&
-                                            d.room != selectedRoom) {
-                                          return false;
-                                        }
-                                        return _matchesQuery(d, _searchQuery);
-                                      }).toList();
-
-                                      if (filtered.isEmpty) {
-                                        return _DesktopFilteredEmpty(
-                                          hasSearch: _searchQuery.isNotEmpty,
-                                          onReset: () {
-                                            _closeSearch();
-                                            vm.selectRoom(null);
-                                          },
-                                        );
-                                      }
-
-                                      return _DesktopDeviceWorkspace(
+                                : filtered.isEmpty
+                                    ? _DesktopFilteredEmpty(
+                                        hasSearch: normalizedQuery.isNotEmpty,
+                                        onReset: () {
+                                          _closeSearch();
+                                          vm.selectRoom(null);
+                                        },
+                                      )
+                                    : _DesktopDeviceWorkspace(
                                         devices: filtered,
                                         viewModel: vm,
                                         selectedDeviceId: effectiveSelectedId,
@@ -291,9 +310,7 @@ class _DesktopShellState extends State<DesktopShell> {
                                           existingDeviceId: id,
                                         ),
                                         onDeleteDevice: _confirmDeleteDevice,
-                                      );
-                                    },
-                                  ),
+                                      ),
                           ),
                         ],
                       ),

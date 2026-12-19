@@ -228,6 +228,7 @@ class _DesktopOutletTileState extends State<_DesktopOutletTile> {
         ),
       ],
     );
+    if (!mounted) return;
     if (choice == 'toggle') {
       widget.onTap();
     } else if (choice == 'rename') {

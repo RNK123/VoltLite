@@ -33,6 +33,7 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
   String? _statusMsg;
   String? _errorMsg;
   bool _loading = false;
+  bool _pollInFlight = false;
   Timer? _pollTimer;
 
   // Tuya IoT API state
@@ -68,6 +69,7 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
       return;
     }
     _pollTimer?.cancel();
+    _pollInFlight = false;
     setState(() {
       _loading = true;
       _errorMsg = null;
@@ -94,13 +96,22 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
 
   void _startPolling(String qrcode, String userCode) {
     _pollTimer?.cancel();
+    _pollInFlight = false;
     _pollTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_pollInFlight) return;
+      _pollInFlight = true;
+      var postLogin = false;
       try {
         final tokenInfo =
             await SmartLifeImporter.pollLoginResult(qrcode, userCode);
         if (tokenInfo == null) return;
         timer.cancel();
         if (!mounted) return;
+        postLogin = true;
         setState(() {
           _statusMsg = 'Connexion réussie ! Importation de vos appareils…';
           _loading = true;
@@ -117,8 +128,16 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
         await widget.viewModel.importDevicesFromSmartLife(tokenInfo, devices);
         if (mounted) widget.onDone();
       } catch (e) {
+        if (postLogin) {
+          timer.cancel();
+        }
         if (!mounted) return;
-        setState(() => _errorMsg = '$e');
+        setState(() {
+          if (postLogin) _loading = false;
+          _errorMsg = '$e';
+        });
+      } finally {
+        _pollInFlight = false;
       }
     });
   }

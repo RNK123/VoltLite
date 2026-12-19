@@ -271,5 +271,71 @@ void main() {
       expect(find.text('DIAGNOSTIC RÉSEAU'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('clears stale selection when selected device is removed externally',
+        (tester) async {
+      _setSurfaceSize(tester, const Size(1280, 800));
+      final vm = _createSeededViewModel();
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: DesktopShell(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Lampe Bureau'));
+      await tester.pumpAndSettle();
+      expect(find.text('DIAGNOSTIC RÉSEAU'), findsOneWidget);
+
+      vm.deleteDevice('plug-1');
+      await tester.pumpAndSettle();
+
+      expect(find.text('DIAGNOSTIC RÉSEAU'), findsNothing);
+      expect(find.text('Lampe Bureau'), findsNothing);
+      expect(find.text('Multiprise Bureau'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('handles device telemetry update without rebuilding unrelated cards',
+        (tester) async {
+      _setSurfaceSize(tester, const Size(1280, 800));
+      final vm = _createSeededViewModel();
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: DesktopShell(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final initialStripElement = tester.element(find.text('Multiprise Bureau'));
+      final initialShutterElement = tester.element(find.text('Volet Salon'));
+
+      // Trigger a single-device runtime state update on plug-1.
+      vm.toggleChannel('plug-1', 1);
+      await tester.pump();
+
+      expect(vm.deviceStateNotifier('plug-1').value.channelStates[1], isTrue);
+      expect(
+        identical(
+          tester.element(find.text('Multiprise Bureau')),
+          initialStripElement,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.element(find.text('Volet Salon')),
+          initialShutterElement,
+        ),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }

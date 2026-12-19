@@ -86,6 +86,7 @@ class DesktopDeviceCardSlot extends StatelessWidget {
         ),
       ],
     );
+    if (!context.mounted) return;
     switch (choice) {
       case 'inspect':
         onSelect();

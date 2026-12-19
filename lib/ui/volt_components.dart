@@ -157,7 +157,9 @@ class WattageSparkline extends StatelessWidget {
     return SizedBox(
       height: height,
       width: double.infinity,
-      child: CustomPaint(painter: _SparklinePainter(points)),
+      child: RepaintBoundary(
+        child: CustomPaint(painter: _SparklinePainter(points)),
+      ),
     );
   }
 }
@@ -242,7 +244,9 @@ class ShutterWindowCanvas extends StatelessWidget {
       builder: (_, animatedRatio, __) => SizedBox(
         width: width,
         height: height,
-        child: CustomPaint(painter: _ShutterWindowPainter(animatedRatio)),
+        child: RepaintBoundary(
+          child: CustomPaint(painter: _ShutterWindowPainter(animatedRatio)),
+        ),
       ),
     );
   }

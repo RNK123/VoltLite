@@ -43,25 +43,19 @@ class _DesktopDeviceWorkspace extends StatelessWidget {
     const gap = 16.0;
     final rows = <Widget>[];
     for (var i = 0; i < devices.length; i += columns) {
-      final slice = devices.sublist(
-        i,
-        (i + columns) > devices.length ? devices.length : (i + columns),
-      );
       rows.add(
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var c = 0; c < columns; c++) ...[
-                if (c > 0) const SizedBox(width: gap),
-                Expanded(
-                  child: c < slice.length
-                      ? _buildCard(context, slice[c])
-                      : const SizedBox.shrink(),
-                ),
-              ],
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var c = 0; c < columns; c++) ...[
+              if (c > 0) const SizedBox(width: gap),
+              Expanded(
+                child: (i + c) < devices.length
+                    ? _buildCard(context, devices[i + c])
+                    : const SizedBox.shrink(),
+              ),
             ],
-          ),
+          ],
         ),
       );
       if (i + columns < devices.length) {
