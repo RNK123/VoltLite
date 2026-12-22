@@ -139,6 +139,7 @@ int compareVersions(String a, String b) {
 AppReleaseInfo parseReleaseJson(
   String jsonText, {
   required bool isDesktop,
+  String? androidAbi,
 }) {
   final obj = jsonDecode(jsonText) as Map<String, dynamic>;
   final tagName = obj['tag_name']?.toString() ?? '';
@@ -149,7 +150,13 @@ AppReleaseInfo parseReleaseJson(
   final htmlUrl = obj['html_url']?.toString() ?? '';
   final publishedAt = obj['published_at']?.toString() ?? '';
 
+  final normalizedAbi = androidAbi?.trim().toLowerCase();
+  final abiSuffix = (normalizedAbi != null && normalizedAbi.isNotEmpty)
+      ? '-android-$normalizedAbi.apk'
+      : null;
+
   ReleaseAsset? matchedAsset;
+  ReleaseAsset? fallbackAndroidAsset;
   ReleaseAsset? checksumAsset;
 
   final assets = obj['assets'];
@@ -175,8 +182,15 @@ AppReleaseInfo parseReleaseJson(
           sizeBytes: size,
           apiUrl: apiUrl,
         );
-      } else if (!isDesktop && lower.endsWith('-android.apk')) {
+      } else if (!isDesktop && abiSuffix != null && lower.endsWith(abiSuffix)) {
         matchedAsset = ReleaseAsset(
+          name: name,
+          downloadUrl: downloadUrl,
+          sizeBytes: size,
+          apiUrl: apiUrl,
+        );
+      } else if (!isDesktop && lower.endsWith('-android.apk')) {
+        fallbackAndroidAsset = ReleaseAsset(
           name: name,
           downloadUrl: downloadUrl,
           sizeBytes: size,
@@ -193,7 +207,7 @@ AppReleaseInfo parseReleaseJson(
     releaseNotes: releaseNotes,
     htmlUrl: htmlUrl,
     publishedAt: publishedAt,
-    asset: matchedAsset,
+    asset: matchedAsset ?? fallbackAndroidAsset,
     checksumAsset: checksumAsset,
   );
 }

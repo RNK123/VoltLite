@@ -81,6 +81,83 @@ void main() {
       expect(android.asset?.name, 'VoltLite-2.0.0-android.apk');
     });
 
+    test('parseReleaseJson prefers matching Android ABI and falls back to universal',
+        () {
+      final raw = jsonEncode({
+        'tag_name': 'v2.4.0',
+        'name': 'VoltLite v2.4.0',
+        'body': 'Split ABI APKs',
+        'html_url': 'https://github.com/RNK123/VoltLite/releases/tag/v2.4.0',
+        'published_at': '2026-12-22T00:00:00Z',
+        'assets': [
+          {
+            'name': 'VoltLite-2.4.0-android.apk',
+            'browser_download_url':
+                'https://github.com/RNK123/VoltLite/releases/download/v2.4.0/VoltLite-2.4.0-android.apk',
+            'url': 'https://api.github.com/repos/RNK123/VoltLite/releases/assets/1',
+            'size': 14000000,
+          },
+          {
+            'name': 'VoltLite-2.4.0-android-arm64-v8a.apk',
+            'browser_download_url':
+                'https://github.com/RNK123/VoltLite/releases/download/v2.4.0/VoltLite-2.4.0-android-arm64-v8a.apk',
+            'url': 'https://api.github.com/repos/RNK123/VoltLite/releases/assets/2',
+            'size': 7400000,
+          },
+          {
+            'name': 'VoltLite-2.4.0-android-armeabi-v7a.apk',
+            'browser_download_url':
+                'https://github.com/RNK123/VoltLite/releases/download/v2.4.0/VoltLite-2.4.0-android-armeabi-v7a.apk',
+            'url': 'https://api.github.com/repos/RNK123/VoltLite/releases/assets/3',
+            'size': 6900000,
+          },
+          {
+            'name': 'SHA256SUMS.txt',
+            'browser_download_url':
+                'https://github.com/RNK123/VoltLite/releases/download/v2.4.0/SHA256SUMS.txt',
+            'url': 'https://api.github.com/repos/RNK123/VoltLite/releases/assets/4',
+            'size': 256,
+          },
+        ],
+      });
+
+      final arm64 = AppUpdateManager.parseReleaseJson(
+        raw,
+        isDesktop: false,
+        androidAbi: 'arm64-v8a',
+      );
+      expect(arm64.asset?.name, 'VoltLite-2.4.0-android-arm64-v8a.apk');
+
+      // Cached JSON round-trip preserves the ABI-specific asset.
+      final cached = AppUpdateManager.encodeReleaseCacheJson(arm64);
+      final reparsed = AppUpdateManager.parseReleaseJson(
+        cached,
+        isDesktop: false,
+        androidAbi: 'arm64-v8a',
+      );
+      expect(reparsed.asset?.name, 'VoltLite-2.4.0-android-arm64-v8a.apk');
+
+      final arm32 = AppUpdateManager.parseReleaseJson(
+        raw,
+        isDesktop: false,
+        androidAbi: 'armeabi-v7a',
+      );
+      expect(arm32.asset?.name, 'VoltLite-2.4.0-android-armeabi-v7a.apk');
+
+      final x64Fallback = AppUpdateManager.parseReleaseJson(
+        raw,
+        isDesktop: false,
+        androidAbi: 'x86_64',
+      );
+      expect(x64Fallback.asset?.name, 'VoltLite-2.4.0-android.apk');
+
+      final noAbiFallback = AppUpdateManager.parseReleaseJson(
+        raw,
+        isDesktop: false,
+      );
+      expect(noAbiFallback.asset?.name, 'VoltLite-2.4.0-android.apk');
+    });
+
     test('SHA256SUMS parsing, URL allowlist, and sanitizeCacheFile', () {
       const sums = '''
 # comment

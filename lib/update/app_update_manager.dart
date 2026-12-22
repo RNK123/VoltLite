@@ -365,7 +365,11 @@ class AppUpdateManager {
     if (code == HttpStatus.notModified && canUseEtag) {
       try {
         _lastReleaseUsedAuth = token != null;
-        return parseReleaseJson(cachedJson, isDesktop: platform.isDesktop);
+        return parseReleaseJson(
+          cachedJson,
+          isDesktop: platform.isDesktop,
+          androidAbi: platform.androidAbi,
+        );
       } catch (_) {
         platform.store.remove(keyLastEtag);
         platform.store.remove(keyCachedRelease);
@@ -389,7 +393,11 @@ class AppUpdateManager {
       );
     }
 
-    final release = parseReleaseJson(result.body, isDesktop: platform.isDesktop);
+    final release = parseReleaseJson(
+      result.body,
+      isDesktop: platform.isDesktop,
+      androidAbi: platform.androidAbi,
+    );
     _lastReleaseUsedAuth = token != null;
     final newEtag = result.etag?.trim();
     if (newEtag != null && newEtag.isNotEmpty) {
@@ -562,8 +570,13 @@ class AppUpdateManager {
   static AppReleaseInfo parseReleaseJson(
     String jsonText, {
     required bool isDesktop,
+    String? androidAbi,
   }) =>
-      utils.parseReleaseJson(jsonText, isDesktop: isDesktop);
+      utils.parseReleaseJson(
+        jsonText,
+        isDesktop: isDesktop,
+        androidAbi: androidAbi,
+      );
   static String? parseSha256Sums(String content, String fileName) =>
       utils.parseSha256Sums(content, fileName);
   static Future<String> computeSha256(File file) => utils.computeSha256(file);

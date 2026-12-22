@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -53,6 +54,7 @@ abstract class VoltPlatform {
   static const int defaultQrSizePx = 768;
 
   bool get isDesktop;
+  String? get androidAbi => null;
   String get appVersion;
   Directory get logDir;
   Directory get updateCacheDir;
@@ -466,6 +468,15 @@ class AndroidVoltPlatform extends VoltPlatform {
 
   @override
   bool get isDesktop => false;
+
+  @override
+  String? get androidAbi => switch (ffi.Abi.current()) {
+        ffi.Abi.androidArm64 => 'arm64-v8a',
+        ffi.Abi.androidArm => 'armeabi-v7a',
+        ffi.Abi.androidX64 => 'x86_64',
+        ffi.Abi.androidIA32 => 'x86',
+        _ => null,
+      };
 
   @override
   String get appVersion => _version;

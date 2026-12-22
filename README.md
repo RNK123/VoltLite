@@ -16,5 +16,5 @@ Contrôle domotique **Tuya / Smart Life** ultra-rapide en Wi-Fi local (protocole
 flutter pub get
 flutter test
 flutter build linux --release --dart-define=VOLTLITE_VERSION=2.0.0
-flutter build apk --release --dart-define=VOLTLITE_VERSION=2.0.0
+flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols/arm64 --dart-define=VOLTLITE_VERSION=2.0.0
 ```

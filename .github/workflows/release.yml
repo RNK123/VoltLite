@@ -197,20 +197,41 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
+          mkdir -p dist build/symbols
           flutter build apk --release \
+            --target-platform android-arm64 \
+            --obfuscate \
+            --split-debug-info=build/symbols/arm64-v8a \
             --build-name="${VERSION}" \
             --build-number="${VERSION_CODE}" \
             --dart-define=VOLTLITE_VERSION="${VERSION}"
-          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "dist/VoltLite-${VERSION}-android-arm64-v8a.apk"
+          flutter build apk --release \
+            --target-platform android-arm \
+            --obfuscate \
+            --split-debug-info=build/symbols/armeabi-v7a \
+            --build-name="${VERSION}" \
+            --build-number="${VERSION_CODE}" \
+            --dart-define=VOLTLITE_VERSION="${VERSION}"
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "dist/VoltLite-${VERSION}-android-armeabi-v7a.apk"
+          flutter build apk --release \
+            --target-platform android-arm64,android-arm \
+            --obfuscate \
+            --split-debug-info=build/symbols/universal-arm \
+            --build-name="${VERSION}" \
+            --build-number="${VERSION_CODE}" \
+            --dart-define=VOLTLITE_VERSION="${VERSION}"
           cp build/app/outputs/flutter-apk/app-release.apk \
             "dist/VoltLite-${VERSION}-android.apk"
           ls -lh dist/
 
-      - name: Upload Android APK artifact
+      - name: Upload Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: dist/VoltLite-*-android.apk
+          path: dist/VoltLite-*-android*.apk
 
   desktop-linux:
     name: Linux x86_64 Native Package
@@ -303,7 +324,9 @@ jobs:
             ## Installation
 
             ### Android (APK)
-            Téléchargez et installez `VoltLite-${{ needs.version.outputs.version }}-android.apk` (Android 9+ / API 28+).
+            - **Recommandé (téléphones Android 9+ 64 bits)** : `VoltLite-${{ needs.version.outputs.version }}-android-arm64-v8a.apk` (le plus léger)
+            - **Android 32 bits** : `VoltLite-${{ needs.version.outputs.version }}-android-armeabi-v7a.apk`
+            - **Universel ARM (arm64 + armeabi-v7a)** : `VoltLite-${{ needs.version.outputs.version }}-android.apk`
 
             ### Linux x86_64 (natif Flutter AOT — zéro Java)
             Décompressez `VoltLite-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz` et lancez `usr/bin/voltlite`.
