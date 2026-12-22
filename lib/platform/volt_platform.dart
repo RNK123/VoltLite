@@ -9,6 +9,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../update/app_update_manager.dart';
 
+part 'android_volt_platform.dart';
+
 enum CompanionApp {
   smartLife('Smart Life', 'com.tuya.smartlife'),
   tuyaSmart('Tuya Smart', 'com.tuya.smart');
@@ -192,8 +194,14 @@ class LinuxVoltPlatform extends VoltPlatform {
   LinuxVoltPlatform({
     this.versionOverride,
     this.onRestartRequested,
-  }) {
-    final home = Platform.environment['HOME'] ?? '.';
+    String? executablePathOverride,
+    String? homeDirOverride,
+    Directory? updateCacheDirOverride,
+    bool skipRestartOnUpdate = false,
+  })  : _executablePathOverride = executablePathOverride,
+        _homeDirOverride = homeDirOverride,
+        _skipRestartOnUpdate = skipRestartOnUpdate {
+    final home = homeDirOverride ?? Platform.environment['HOME'] ?? '.';
     final xdgConfig = Platform.environment['XDG_CONFIG_HOME'];
     final xdgData = Platform.environment['XDG_DATA_HOME'];
     final xdgCache = Platform.environment['XDG_CACHE_HOME'];
@@ -207,7 +215,8 @@ class LinuxVoltPlatform extends VoltPlatform {
 
     configDir = Directory('$configBase/VoltLite');
     _logDir = Directory('$dataBase/VoltLite');
-    _updateCacheDir = Directory('$cacheBase/VoltLite/updates');
+    _updateCacheDir =
+        updateCacheDirOverride ?? Directory('$cacheBase/VoltLite/updates');
     prefsFile = File('${configDir.path}/prefs.json');
     _store = FileKeyValueStore(prefsFile);
   }
@@ -221,9 +230,17 @@ class LinuxVoltPlatform extends VoltPlatform {
     'GITHUB_TOKEN',
     'GH_TOKEN',
   ];
+  static const Set<String> _systemInstallRoots = {
+    '/usr/lib/voltlite',
+    '/usr/local/lib/voltlite',
+    '/opt/voltlite',
+  };
 
   final String? versionOverride;
   final void Function()? onRestartRequested;
+  final String? _executablePathOverride;
+  final String? _homeDirOverride;
+  final bool _skipRestartOnUpdate;
 
   late final Directory configDir;
   late final Directory _logDir;
@@ -233,6 +250,11 @@ class LinuxVoltPlatform extends VoltPlatform {
 
   bool _ghTokenResolved = false;
   String? _cachedGhToken;
+
+  String get _resolvedExecutablePath =>
+      _executablePathOverride ?? Platform.resolvedExecutable;
+
+  String? get _homeDir => _homeDirOverride ?? Platform.environment['HOME'];
 
   @override
   bool get isDesktop => true;
@@ -282,9 +304,11 @@ class LinuxVoltPlatform extends VoltPlatform {
   @override
   Future<void> initialize() async {
     try {
-      final exeFile = File(Platform.resolvedExecutable);
+      final exeFile = File(_resolvedExecutablePath);
       final backupDir = Directory('${exeFile.parent.path}.old');
-      if (backupDir.existsSync() && _isAllowedInstallRoot(exeFile.parent)) {
+      if (backupDir.existsSync() &&
+          _isAllowedInstallRoot(exeFile.parent) &&
+          _isWritableDir(exeFile.parent.parent)) {
         backupDir.deleteSync(recursive: true);
       }
     } catch (_) {}
@@ -310,85 +334,220 @@ class LinuxVoltPlatform extends VoltPlatform {
       );
     }
 
-    final exeFile = File(Platform.resolvedExecutable);
-    final installDir = exeFile.parent;
-    final isWritableInstall =
-        _isAllowedInstallRoot(installDir) && _isWritableDir(installDir);
+    // Restore executable bit lost by Dart tar extraction before copying or
+    // passing the staged bundle to elevated/manual installers.
+    await _ensureBundleExecutable(bundleRoot);
 
-    if (isWritableInstall) {
+    final exeFile = File(_resolvedExecutablePath);
+    final installDir = exeFile.parent;
+    final allowedRoot = _isAllowedInstallRoot(installDir);
+    final canSwapInPlace = allowedRoot &&
+        _isWritableDir(installDir) &&
+        _isWritableDir(installDir.parent);
+
+    if (canSwapInPlace) {
       final backupDir = Directory('${installDir.path}.old');
       if (backupDir.existsSync()) backupDir.deleteSync(recursive: true);
 
       // Copy new bundle beside installDir for atomic swap (same filesystem).
       final nextDir = Directory('${installDir.path}.new');
       if (nextDir.existsSync()) nextDir.deleteSync(recursive: true);
-      await _copyDirectory(bundleRoot, nextDir);
-
-      final binInNext = File('${nextDir.path}/voltlite');
-      if (binInNext.existsSync()) {
-        await Process.run('chmod', ['+x', binInNext.path]);
-      }
-
-      installDir.renameSync(backupDir.path);
       try {
-        nextDir.renameSync(installDir.path);
-      } catch (e) {
-        if (!installDir.existsSync() && backupDir.existsSync()) {
-          backupDir.renameSync(installDir.path);
+        await _copyDirectory(bundleRoot, nextDir);
+        await _ensureBundleExecutable(nextDir);
+
+        installDir.renameSync(backupDir.path);
+        try {
+          nextDir.renameSync(installDir.path);
+        } catch (_) {
+          if (!installDir.existsSync() && backupDir.existsSync()) {
+            backupDir.renameSync(installDir.path);
+          }
+          rethrow;
+        }
+      } catch (_) {
+        if (nextDir.existsSync()) {
+          try {
+            nextDir.deleteSync(recursive: true);
+          } catch (_) {}
         }
         rethrow;
       }
 
       // Defer backupDir deletion until next startup confirms launch succeeded.
-      try {
-        stageDir.deleteSync(recursive: true);
-        file.deleteSync();
-      } catch (_) {}
-
-      final launcherBin = _resolveLauncherExecutable(installDir);
-      await Process.start(
-        launcherBin,
-        const [],
-        mode: ProcessStartMode.detached,
-      );
-      onRestartRequested?.call();
-      Future<void>.delayed(const Duration(milliseconds: 250), () => exit(0));
+      _cleanupUpdateArtifacts(stageDir, file);
+      await _relaunchInstalledApp(installDir);
       return 'Mise à jour $releaseTag installée. VoltLite redémarre…';
     }
 
-    final targetDir = '/usr/lib/voltlite';
-    final cmd =
-        'sudo rm -rf $targetDir && sudo cp -a ${_shellQuote(bundleRoot.path)} $targetDir';
+    final targetPath = _resolveFallbackTargetDir(installDir);
+    if (_systemInstallRoots.contains(targetPath) && !_skipRestartOnUpdate) {
+      final elevated = await _tryElevatedSystemInstall(
+        bundleRoot: bundleRoot,
+        targetPath: targetPath,
+      );
+      if (elevated) {
+        _cleanupUpdateArtifacts(stageDir, file);
+        await _relaunchInstalledApp(Directory(targetPath));
+        return 'Mise à jour $releaseTag installée. VoltLite redémarre…';
+      }
+    }
+
+    final quotedSrc = _shellQuote(bundleRoot.path);
+    final quotedDst = _shellQuote(targetPath);
+    final isSystemTarget = _systemInstallRoots.contains(targetPath);
+    final cmd = isSystemTarget
+        ? 'sudo rm -rf $quotedDst && sudo cp -a $quotedSrc $quotedDst && '
+            'sudo chown -R root:root $quotedDst && '
+            'sudo chmod 755 ${_shellQuote('$targetPath/voltlite')}'
+        : 'rm -rf $quotedDst && cp -a $quotedSrc $quotedDst && '
+            'chmod 755 ${_shellQuote('$targetPath/voltlite')}';
     await copyToClipboard('Commande de mise à jour VoltLite', cmd);
     return 'Archive extraite dans ${bundleRoot.path}.\n'
-        'Le dossier cible nécessite les droits administrateur. La commande a été copiée dans le presse-papiers :\n'
+        'Le dossier cible ($targetPath) nécessite les droits administrateur. '
+        'La commande a été copiée dans le presse-papiers :\n'
         '$cmd\n'
         'Puis redémarrez VoltLite.';
   }
 
+  Future<void> _ensureBundleExecutable(Directory bundleDir) async {
+    final binFile = File('${bundleDir.path}/voltlite');
+    if (binFile.existsSync()) {
+      final res = await Process.run('chmod', ['755', binFile.path]);
+      if (res.exitCode != 0) {
+        throw StateError(
+          'Impossible de rendre le binaire voltlite exécutable (chmod ${res.exitCode}).',
+        );
+      }
+    }
+  }
+
+  void _cleanupUpdateArtifacts(Directory stageDir, File archiveFile) {
+    try {
+      if (stageDir.existsSync()) stageDir.deleteSync(recursive: true);
+    } catch (_) {}
+    try {
+      if (archiveFile.existsSync()) archiveFile.deleteSync();
+    } catch (_) {}
+  }
+
+  Future<void> _relaunchInstalledApp(Directory installDir) async {
+    if (_skipRestartOnUpdate) {
+      onRestartRequested?.call();
+      return;
+    }
+    final launcherBin = _resolveLauncherExecutable(installDir);
+    await Process.start(
+      launcherBin,
+      const [],
+      mode: ProcessStartMode.detached,
+    );
+    onRestartRequested?.call();
+    Future<void>.delayed(const Duration(milliseconds: 250), () => exit(0));
+  }
+
+  Future<bool> _tryElevatedSystemInstall({
+    required Directory bundleRoot,
+    required String targetPath,
+  }) async {
+    try {
+      final check = await Process.run('which', ['pkexec']);
+      if (check.exitCode != 0) return false;
+      // Use positional arguments ($1, $2) so paths are never interpolated into
+      // shell code; perform atomic swap with rollback on failure.
+      const script = r'''
+set -eu
+src="$1"
+dst="$2"
+tmp="${dst}.new"
+bak="${dst}.old"
+rm -rf "$tmp" "$bak"
+cp -a "$src" "$tmp"
+chown -R root:root "$tmp"
+chmod 755 "$tmp/voltlite"
+if [ -e "$dst" ]; then
+  mv "$dst" "$bak"
+fi
+if mv "$tmp" "$dst"; then
+  rm -rf "$bak"
+else
+  if [ ! -e "$dst" ] && [ -e "$bak" ]; then
+    mv "$bak" "$dst" || true
+  fi
+  rm -rf "$tmp" || true
+  exit 1
+fi
+''';
+      final res = await Process.run(
+        'pkexec',
+        ['/bin/sh', '-c', script, '--', bundleRoot.path, targetPath],
+      );
+      return res.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _resolveFallbackTargetDir(Directory installDir) {
+    final normalized = _normalizePath(installDir.path);
+    if (_isAllowedInstallRoot(installDir)) return normalized;
+    return '/usr/lib/voltlite';
+  }
+
   bool _isAllowedInstallRoot(Directory dir) {
-    final p = dir.path.replaceAll('\\', '/');
+    final p = _normalizePath(dir.path);
     if (p.contains('/build/') ||
         p.contains('/.dart_tool/') ||
         p.contains('/flutter_tester')) {
       return false;
     }
-    final home = Platform.environment['HOME'];
-    if (p == '/usr/lib/voltlite' || p == '/opt/voltlite') return true;
+    if (_systemInstallRoots.contains(p)) return true;
+    final home = _homeDir;
     if (home != null && home.isNotEmpty) {
-      final userRoot = '$home/.local/share/voltlite';
-      if (p == userRoot || p.startsWith('$userRoot/')) return true;
+      final normHome = _normalizePath(home);
+      for (final suffix in const [
+        '/.local/lib/voltlite',
+        '/.local/share/voltlite',
+      ]) {
+        final userRoot = '$normHome$suffix';
+        if (p == userRoot || p.startsWith('$userRoot/')) return true;
+      }
+      // Also support portable tarball extractions inside $HOME (must look like
+      // a genuine packaged Flutter Linux VoltLite bundle).
+      if (p.startsWith('$normHome/') &&
+          (p.endsWith('/voltlite') || p.endsWith('/usr/lib/voltlite')) &&
+          _looksLikePackagedBundle(dir)) {
+        return true;
+      }
     }
     return false;
   }
 
+  bool _looksLikePackagedBundle(Directory dir) {
+    return File('${dir.path}/voltlite').existsSync() &&
+        Directory('${dir.path}/data/flutter_assets').existsSync() &&
+        File('${dir.path}/lib/libflutter_linux_gtk.so').existsSync();
+  }
+
   String _resolveLauncherExecutable(Directory installDir) {
-    final home = Platform.environment['HOME'];
-    if (home != null) {
-      final userBin = File('$home/.local/bin/voltlite');
-      if (userBin.existsSync()) return userBin.path;
+    final home = _homeDir;
+    if (home != null && home.isNotEmpty) {
+      final normHome = _normalizePath(home);
+      final normInstall = _normalizePath(installDir.path);
+      if (normInstall == '$normHome/.local/lib/voltlite') {
+        final userBin = File('$normHome/.local/bin/voltlite');
+        if (userBin.existsSync()) return userBin.path;
+      }
     }
     return '${installDir.path}/voltlite';
+  }
+
+  static String _normalizePath(String raw) {
+    var p = raw.replaceAll('\\', '/');
+    while (p.length > 1 && p.endsWith('/')) {
+      p = p.substring(0, p.length - 1);
+    }
+    return p;
   }
 
   bool _isWritableDir(Directory dir) {
@@ -456,228 +615,4 @@ class LinuxVoltPlatform extends VoltPlatform {
 
   static String _shellQuote(String path) =>
       "'${path.replaceAll("'", "'\\''")}'";
-}
-
-class AndroidVoltPlatform extends VoltPlatform {
-  static const _channel = MethodChannel('com.voltlite.app/platform');
-
-  final _AndroidPrefsCache _store = _AndroidPrefsCache(_channel);
-  String _version = '2.0.0';
-  Directory _logDir = Directory.systemTemp;
-  Directory _updateCacheDir = Directory.systemTemp;
-
-  @override
-  bool get isDesktop => false;
-
-  @override
-  String? get androidAbi => switch (ffi.Abi.current()) {
-        ffi.Abi.androidArm64 => 'arm64-v8a',
-        ffi.Abi.androidArm => 'armeabi-v7a',
-        ffi.Abi.androidX64 => 'x86_64',
-        ffi.Abi.androidIA32 => 'x86',
-        _ => null,
-      };
-
-  @override
-  String get appVersion => _version;
-
-  @override
-  Directory get logDir => _logDir;
-
-  @override
-  Directory get updateCacheDir {
-    _updateCacheDir.createSync(recursive: true);
-    return _updateCacheDir;
-  }
-
-  @override
-  KeyValueStore get store => _store;
-
-  @override
-  Future<void> initialize() async {
-    try {
-      final ver = await _channel.invokeMethod<String>('getAppVersion');
-      if (ver != null && ver.isNotEmpty) _version = ver;
-    } catch (_) {}
-    try {
-      final dirs = await _channel.invokeMapMethod<String, String>('getDirs');
-      final filesPath = dirs?['filesDir'];
-      final cachePath = dirs?['cacheDir'];
-      if (filesPath != null) _logDir = Directory(filesPath);
-      if (cachePath != null) _updateCacheDir = Directory('$cachePath/updates');
-    } catch (_) {}
-    await _store.preload();
-  }
-
-  @override
-  void setLowLatencyWifiWanted(bool wanted) {
-    unawaited(
-      _channel
-          .invokeMethod<void>('setLowLatencyWifiWanted', {'wanted': wanted})
-          .catchError((_) {}),
-    );
-  }
-
-  @override
-  void markWifiLockReleased() {
-    unawaited(
-      _channel
-          .invokeMethod<void>('setLowLatencyWifiWanted', {'wanted': false})
-          .catchError((_) {}),
-    );
-  }
-
-  @override
-  Future<void Function()> acquireMulticastLock() async {
-    try {
-      final id = await _channel.invokeMethod<int>('acquireMulticastLock');
-      if (id == null) return () {};
-      return () {
-        unawaited(
-          _channel
-              .invokeMethod<void>('releaseMulticastLock', {'id': id})
-              .catchError((_) {}),
-        );
-      };
-    } catch (_) {
-      return () {};
-    }
-  }
-
-  @override
-  Future<CompanionApp> detectPreferredCompanionApp() async {
-    try {
-      final pkg =
-          await _channel.invokeMethod<String>('detectPreferredCompanionApp');
-      if (pkg == CompanionApp.tuyaSmart.packageName) {
-        return CompanionApp.tuyaSmart;
-      }
-    } catch (_) {}
-    return CompanionApp.smartLife;
-  }
-
-  @override
-  Future<bool> openCompanionApp(CompanionApp app) async {
-    try {
-      return await _channel.invokeMethod<bool>(
-            'openCompanionApp',
-            {'packageName': app.packageName},
-          ) ??
-          false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  @override
-  Future<bool> saveQrAndOpenCompanionApp(
-    String content,
-    CompanionApp app,
-  ) async {
-    try {
-      final png = await VoltPlatform.renderQrPngBytes(content);
-      return await _channel.invokeMethod<bool>(
-            'saveQrPngAndOpenCompanionApp',
-            {'pngBytes': png, 'packageName': app.packageName},
-          ) ??
-          false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  @override
-  Future<String> installDownloadedUpdate(File file, String releaseTag) async {
-    try {
-      final msg = await _channel.invokeMethod<String>(
-        'installApk',
-        {'path': file.path, 'releaseTag': releaseTag},
-      );
-      return msg ?? 'Installateur Android ouvert pour VoltLite $releaseTag.';
-    } on PlatformException catch (e) {
-      if (e.code == 'PERMISSION_REQUIRED') {
-        throw InstallPermissionRequiredException(
-          e.message ??
-              'Autorisez l\'installation d\'applications inconnues pour VoltLite.',
-        );
-      }
-      throw StateError(e.message ?? 'Échec de l\'installation de l\'APK.');
-    }
-  }
-
-  @override
-  Future<bool> openUrl(String url) async {
-    try {
-      return await _channel.invokeMethod<bool>('openUrl', {'url': url}) ??
-          false;
-    } catch (_) {
-      return false;
-    }
-  }
-}
-
-class _AndroidPrefsCache implements KeyValueStore {
-  _AndroidPrefsCache(this._channel);
-
-  final MethodChannel _channel;
-  final Map<String, Object> _cache = {};
-
-  Future<void> preload() async {
-    try {
-      final all = await _channel.invokeMapMethod<String, dynamic>('prefsGetAll');
-      if (all != null) {
-        _cache.clear();
-        all.forEach((k, v) {
-          if (v != null) _cache[k] = v;
-        });
-      }
-    } catch (_) {}
-  }
-
-  @override
-  String? getString(String key) {
-    final v = _cache[key];
-    return v is String ? v : v?.toString();
-  }
-
-  @override
-  void putString(String key, String value) {
-    _cache[key] = value;
-    unawaited(
-      _channel
-          .invokeMethod<void>('prefsPutString', {'key': key, 'value': value})
-          .catchError((_) {}),
-    );
-  }
-
-  @override
-  void remove(String key) {
-    _cache.remove(key);
-    unawaited(
-      _channel
-          .invokeMethod<void>('prefsRemove', {'key': key})
-          .catchError((_) {}),
-    );
-  }
-
-  @override
-  bool getBoolean(String key, bool defaultValue) {
-    final v = _cache[key];
-    if (v is bool) return v;
-    if (v is String) {
-      if (v.toLowerCase() == 'true') return true;
-      if (v.toLowerCase() == 'false') return false;
-    }
-    return defaultValue;
-  }
-
-  @override
-  void putBoolean(String key, bool value) {
-    _cache[key] = value;
-    unawaited(
-      _channel
-          .invokeMethod<void>('prefsPutBool', {'key': key, 'value': value})
-          .catchError((_) {}),
-    );
-  }
 }

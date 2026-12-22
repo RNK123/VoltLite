@@ -31,12 +31,11 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     super.dispose();
   }
 
-  void _handleClose(UpdateState state) {
-    final shouldReset = state is! UpdateAvailable &&
-        state is! UpdateDownloading &&
-        state is! UpdateVerifying &&
-        state is! UpdateReadyToInstall;
-    if (shouldReset) widget.viewModel.dismissUpdate();
+  void _handleClose(UpdateState state, {bool cancelActive = false}) {
+    if (state is UpdateInstalling) return;
+    if (cancelActive || !state.hasActionableUpdate) {
+      widget.viewModel.dismissUpdate();
+    }
     Navigator.of(context).pop();
   }
 
@@ -54,6 +53,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
           UpdateDownloading(:final release) => release,
           UpdateVerifying(:final release) => release,
           UpdateReadyToInstall(:final release) => release,
+          UpdateInstalling(:final release) => release,
           UpdateError(:final release) => release,
           _ => null,
         };
@@ -64,69 +64,73 @@ class _UpdateDialogState extends State<_UpdateDialog> {
           UpdateDownloading() => 'Téléchargement…',
           UpdateVerifying() => 'Vérification…',
           UpdateReadyToInstall() => 'Prêt à installer',
+          UpdateInstalling() => 'Installation…',
           UpdateInstalled() => 'Mise à jour',
           UpdateError() => 'Erreur de mise à jour',
           UpdateIdle() => 'Mise à jour',
         };
 
-        return Dialog(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: VoltColors.textPrimary,
-                      fontSize: 19,
-                      fontWeight: FontWeight.w600,
+        return PopScope(
+          canPop: state is! UpdateInstalling,
+          child: Dialog(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(22),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: VoltColors.textPrimary,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  if (release != null) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: VoltColors.amber14,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            'v${vm.appVersion} → v${release.version}',
-                            style: const TextStyle(
-                              color: VoltColors.accentAmber,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                    if (release != null) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: VoltColors.amber14,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              'v${vm.appVersion} → v${release.version}',
+                              style: const TextStyle(
+                                color: VoltColors.accentAmber,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                        ),
-                        if (release.asset != null &&
-                            release.asset!.sizeBytes > 0) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            _formatMb(release.asset!.sizeBytes),
-                            style: const TextStyle(
-                              color: VoltColors.textSecondary,
-                              fontSize: 12,
+                          if (release.asset != null &&
+                              release.asset!.sizeBytes > 0) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              _formatMb(release.asset!.sizeBytes),
+                              style: const TextStyle(
+                                color: VoltColors.textSecondary,
+                                fontSize: 12,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
-                    ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    const Divider(height: 1),
+                    const SizedBox(height: 14),
+                    _buildBody(vm, state),
                   ],
-                  const SizedBox(height: 14),
-                  const Divider(height: 1),
-                  const SizedBox(height: 14),
-                  _buildBody(vm, state),
-                ],
+                ),
               ),
             ),
           ),
@@ -312,12 +316,22 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               ],
             ),
             const SizedBox(height: 14),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: () => _handleClose(state),
-                child: const Text('Annuler'),
-              ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => _handleClose(state),
+                  child: const Text('En arrière-plan'),
+                ),
+                const SizedBox(width: 6),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: VoltColors.accentCoral,
+                  ),
+                  onPressed: () => _handleClose(state, cancelActive: true),
+                  child: const Text('Annuler'),
+                ),
+              ],
             ),
           ],
         );
@@ -387,6 +401,30 @@ class _UpdateDialogState extends State<_UpdateDialog> {
           ],
         );
 
+      case UpdateInstalling(:final release):
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: const LinearProgressIndicator(
+                minHeight: 8,
+                backgroundColor: VoltColors.surfaceElevated,
+                color: VoltColors.accentEmerald,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Extraction et installation de VoltLite v${release.version}…',
+              style: const TextStyle(
+                color: VoltColors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        );
+
       case UpdateInstalled(:final message):
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -396,6 +434,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               text: message,
               bg: VoltColors.emerald14,
               fg: VoltColors.accentEmerald,
+              selectable: true,
             ),
             const SizedBox(height: 16),
             Align(
@@ -476,21 +515,26 @@ class _UpdateBanner extends StatelessWidget {
     required this.text,
     required this.bg,
     required this.fg,
+    this.selectable = false,
   });
 
   final String text;
   final Color bg;
   final Color fg;
+  final bool selectable;
 
   @override
   Widget build(BuildContext context) {
+    final style = TextStyle(color: fg, fontSize: 13, height: 1.45);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Text(text, style: TextStyle(color: fg, fontSize: 13, height: 1.45)),
+      child: selectable
+          ? SelectableText(text, style: style)
+          : Text(text, style: style),
     );
   }
 }

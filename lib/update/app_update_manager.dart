@@ -262,6 +262,7 @@ class AppUpdateManager {
     final current = _state.value;
     if (current is! UpdateReadyToInstall) return;
     final gen = ++_jobGen;
+    _setState(UpdateInstalling(current.release));
     try {
       final msg = await platform.installDownloadedUpdate(
         current.file,

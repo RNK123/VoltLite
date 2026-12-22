@@ -42,6 +42,33 @@ class AppReleaseInfo {
 
 sealed class UpdateState {
   const UpdateState();
+
+  /// Whether an update workflow is currently active (avoid re-triggering checks).
+  bool get isWorkflowActive =>
+      this is UpdateChecking ||
+      this is UpdateAvailable ||
+      this is UpdateDownloading ||
+      this is UpdateVerifying ||
+      this is UpdateReadyToInstall ||
+      this is UpdateInstalling;
+
+  /// Whether a downloadable/installable update badge should be highlighted.
+  bool get hasActionableUpdate =>
+      this is UpdateAvailable ||
+      this is UpdateDownloading ||
+      this is UpdateVerifying ||
+      this is UpdateReadyToInstall ||
+      this is UpdateInstalling;
+
+  /// Short banner label for compact headers/sheets, or null when inactive.
+  String? get bannerLabel => switch (this) {
+        UpdateAvailable(:final release) => 'Mise à jour v${release.version}',
+        UpdateDownloading(:final release) => 'Mise à jour v${release.version}',
+        UpdateVerifying(:final release) => 'Mise à jour v${release.version}',
+        UpdateReadyToInstall(:final release) => 'Installer v${release.version}',
+        UpdateInstalling(:final release) => 'Installation v${release.version}…',
+        _ => null,
+      };
 }
 
 class UpdateIdle extends UpdateState {
@@ -90,6 +117,11 @@ class UpdateReadyToInstall extends UpdateState {
   final AppReleaseInfo release;
   final File file;
   final String? statusNote;
+}
+
+class UpdateInstalling extends UpdateState {
+  const UpdateInstalling(this.release);
+  final AppReleaseInfo release;
 }
 
 class UpdateInstalled extends UpdateState {

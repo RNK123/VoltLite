@@ -367,6 +367,130 @@ abcdef0123456789  *dist/VoltLite-2.0.0-linux-x86_64.tar.gz
       expect(resolveTokenCalls, 1);
       expect(manager.state.value, isA<UpdateUpToDate>());
     });
+
+    test('LinuxVoltPlatform updates ~/.local/lib/voltlite in-place with +x',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('vl_linux_upd_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final fakeHome = Directory('${tmp.path}/home')..createSync();
+      final installDir = Directory('${fakeHome.path}/.local/lib/voltlite')
+        ..createSync(recursive: true);
+      File('${installDir.path}/voltlite').writeAsStringSync('OLD_BIN');
+      Directory('${installDir.path}/data/flutter_assets')
+          .createSync(recursive: true);
+      Directory('${installDir.path}/lib').createSync(recursive: true);
+      File('${installDir.path}/lib/libflutter_linux_gtk.so')
+          .writeAsStringSync('OLD_SO');
+
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile(
+            'VoltLite-2.3.5-linux-x86_64/usr/lib/voltlite/voltlite',
+            7,
+            utf8.encode('NEW_BIN'),
+          ),
+        )
+        ..addFile(
+          ArchiveFile(
+            'VoltLite-2.3.5-linux-x86_64/usr/lib/voltlite/lib/libflutter_linux_gtk.so',
+            6,
+            utf8.encode('NEW_SO'),
+          ),
+        )
+        ..addFile(
+          ArchiveFile(
+            'VoltLite-2.3.5-linux-x86_64/usr/lib/voltlite/data/flutter_assets/version.json',
+            2,
+            utf8.encode('{}'),
+          ),
+        );
+      final tarGz = File('${tmp.path}/VoltLite-2.3.5-linux-x86_64.tar.gz')
+        ..writeAsBytesSync(GZipEncoder().encode(TarEncoder().encode(archive)));
+
+      var restarted = false;
+      final platform = LinuxVoltPlatform(
+        versionOverride: '2.3.4',
+        homeDirOverride: fakeHome.path,
+        executablePathOverride: '${installDir.path}/voltlite',
+        updateCacheDirOverride: Directory('${tmp.path}/cache'),
+        skipRestartOnUpdate: true,
+        onRestartRequested: () => restarted = true,
+      );
+
+      final msg = await platform.installDownloadedUpdate(tarGz, 'v2.3.5');
+      expect(msg, contains('v2.3.5'));
+      expect(restarted, isTrue);
+
+      final newBin = File('${installDir.path}/voltlite');
+      expect(newBin.readAsStringSync(), 'NEW_BIN');
+      final stat = newBin.statSync();
+      expect(stat.mode & 0x49, isNonZero); // executable bits set
+      expect(File('${installDir.path}.old/voltlite').existsSync(), isTrue);
+      expect(tarGz.existsSync(), isFalse);
+
+      // Next startup cleans up .old backup directory.
+      await platform.initialize();
+      expect(Directory('${installDir.path}.old').existsSync(), isFalse);
+    });
+
+    test('LinuxVoltPlatform fallback sets +x on staged binary and includes chmod',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('vl_linux_fallback_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final devExe = File('${tmp.path}/build/linux/x64/release/bundle/voltlite')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('DEV');
+
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile(
+            'VoltLite-2.3.5-linux-x86_64/usr/lib/voltlite/voltlite',
+            7,
+            utf8.encode('NEW_BIN'),
+          ),
+        );
+      final tarGz = File('${tmp.path}/VoltLite-2.3.5-linux-x86_64.tar.gz')
+        ..writeAsBytesSync(GZipEncoder().encode(TarEncoder().encode(archive)));
+
+      final cacheDir = Directory('${tmp.path}/cache');
+      final platform = _TestLinuxFallbackPlatform(
+        homeDirOverride: '${tmp.path}/home',
+        executablePathOverride: devExe.path,
+        updateCacheDirOverride: cacheDir,
+      );
+
+      final msg = await platform.installDownloadedUpdate(tarGz, 'v2.3.5');
+      expect(msg, contains('chmod 755'));
+      expect(msg, contains('chown -R root:root'));
+      final stagedBin = File(
+        '${cacheDir.path}/stage-v2.3.5/VoltLite-2.3.5-linux-x86_64/usr/lib/voltlite/voltlite',
+      );
+      expect(stagedBin.existsSync(), isTrue);
+      expect(stagedBin.statSync().mode & 0x49, isNonZero);
+    });
+
+    test('UpdateState helpers and UpdateInstalling guard double-clicks', () {
+      const release = AppReleaseInfo(
+        tagName: 'v2.3.5',
+        version: '2.3.5',
+        title: 'v2.3.5',
+        releaseNotes: '',
+        htmlUrl: 'https://github.com/RNK123/VoltLite/releases/tag/v2.3.5',
+        publishedAt: '2026-12-22T00:00:00Z',
+      );
+      expect(const UpdateIdle().isWorkflowActive, isFalse);
+      expect(const UpdateUpToDate().isWorkflowActive, isFalse);
+      expect(const UpdateChecking().isWorkflowActive, isTrue);
+      expect(const UpdateChecking().hasActionableUpdate, isFalse);
+      expect(const UpdateAvailable(release).hasActionableUpdate, isTrue);
+      expect(const UpdateInstalling(release).hasActionableUpdate, isTrue);
+      expect(
+        const UpdateInstalling(release).bannerLabel,
+        'Installation v2.3.5…',
+      );
+    });
   });
 
   group('DeviceModels, DeviceRepository & DiagnosticLog', () {
@@ -497,6 +621,21 @@ abcdef0123456789  *dist/VoltLite-2.0.0-linux-x86_64.tar.gz
       );
     });
   });
+}
+
+class _TestLinuxFallbackPlatform extends LinuxVoltPlatform {
+  _TestLinuxFallbackPlatform({
+    required super.homeDirOverride,
+    required super.executablePathOverride,
+    required super.updateCacheDirOverride,
+  }) : super(skipRestartOnUpdate: true);
+
+  String? copiedText;
+
+  @override
+  Future<void> copyToClipboard(String label, String text) async {
+    copiedText = text;
+  }
 }
 
 class _FakeUpdatePlatform extends VoltPlatform {
