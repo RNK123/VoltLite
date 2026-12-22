@@ -195,29 +195,53 @@ class _DesktopFilteredEmpty extends StatelessWidget {
         : 'Aucun appareil dans cette pièce.';
 
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            hasSearch ? Icons.search_off_rounded : Icons.devices_other_rounded,
-            size: 36,
-            color: VoltColors.textSecondary,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+          decoration: BoxDecoration(
+            color: VoltColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: VoltColors.border),
           ),
-          const SizedBox(height: 12),
-          Text(
-            msg,
-            style: const TextStyle(
-              color: VoltColors.textPrimary,
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: VoltColors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: VoltColors.border),
+                ),
+                child: Icon(
+                  hasSearch
+                      ? Icons.search_off_rounded
+                      : Icons.devices_other_rounded,
+                  size: 24,
+                  color: VoltColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                msg,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: VoltColors.textPrimary,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: onReset,
+                icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                label: const Text('Réinitialiser les filtres'),
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
-          OutlinedButton(
-            onPressed: onReset,
-            child: const Text('Afficher tous les appareils'),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -325,44 +349,53 @@ class _LocalModePill extends StatelessWidget {
           : 'Activer le mode 100 % Local (bloquer le cloud)',
       child: GestureDetector(
         onSecondaryTap: onSecondaryTap,
-        child: Material(
-          color: localOnly ? VoltColors.emerald14 : VoltColors.surface,
-          shape: StadiumBorder(
-            side: BorderSide(
-              color: localOnly ? VoltColors.emerald40 : VoltColors.border,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          curve: Curves.easeOutCubic,
+          decoration: ShapeDecoration(
+            color: localOnly ? VoltColors.emerald14 : VoltColors.surface,
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: localOnly ? VoltColors.emerald40 : VoltColors.border,
+              ),
             ),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onToggle,
-            hoverColor:
-                localOnly ? VoltColors.emerald18 : VoltColors.surfaceElevated,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    localOnly
-                        ? Icons.shield_rounded
-                        : Icons.shield_outlined,
-                    size: 14.5,
-                    color: localOnly
-                        ? VoltColors.accentEmerald
-                        : VoltColors.textSecondary,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '100 % Local',
-                    style: TextStyle(
+          child: Material(
+            color: Colors.transparent,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onToggle,
+              hoverColor:
+                  localOnly ? VoltColors.emerald18 : VoltColors.surfaceElevated,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      localOnly
+                          ? Icons.shield_rounded
+                          : Icons.shield_outlined,
+                      size: 14.5,
                       color: localOnly
                           ? VoltColors.accentEmerald
-                          : VoltColors.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                          : VoltColors.textSecondary,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 6),
+                    Text(
+                      '100 % Local',
+                      style: TextStyle(
+                        color: localOnly
+                            ? VoltColors.accentEmerald
+                            : VoltColors.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -374,6 +407,7 @@ class _LocalModePill extends StatelessWidget {
 
 class _HeaderIconButton extends StatelessWidget {
   const _HeaderIconButton({
+    super.key,
     required this.icon,
     required this.tooltip,
     required this.onTap,
@@ -521,65 +555,74 @@ class _RoomFilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: selected ? VoltColors.amber16 : VoltColors.surface,
-      shape: StadiumBorder(
-        side: BorderSide(
-          color: selected ? VoltColors.amber50 : VoltColors.border,
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOutCubic,
+      decoration: ShapeDecoration(
+        color: selected ? VoltColors.amber16 : VoltColors.surface,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: selected ? VoltColors.amber50 : VoltColors.border,
+          ),
         ),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        hoverColor: selected ? VoltColors.amber28 : VoltColors.surfaceElevated,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(
-                  icon,
-                  size: 14,
-                  color: selected
-                      ? VoltColors.accentAmber
-                      : VoltColors.textSecondary,
-                ),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  color: selected
-                      ? VoltColors.accentAmber
-                      : VoltColors.textPrimary,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? VoltColors.amber18
-                      : VoltColors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '$count',
-                  style: TextStyle(
+      child: Material(
+        color: Colors.transparent,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor:
+              selected ? VoltColors.amber28 : VoltColors.surfaceElevated,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(
+                    icon,
+                    size: 14,
                     color: selected
                         ? VoltColors.accentAmber
                         : VoltColors.textSecondary,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: selected
+                        ? VoltColors.accentAmber
+                        : VoltColors.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? VoltColors.amber18
+                        : VoltColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: TextStyle(
+                      color: selected
+                          ? VoltColors.accentAmber
+                          : VoltColors.textSecondary,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

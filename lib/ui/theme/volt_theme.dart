@@ -59,6 +59,21 @@ class VoltColors {
   static const Color windowFrame = Color(0xFF1A2436);
   static const Color windowSkyTop = Color(0x660EA5E9);
   static const Color shutterSlat = Color(0xFF475569);
+  static const Color shutterSlatHighlight = Color(0xFF64748B);
+
+  static const Color hoverCard = Color(0x731D283C);
+  static const Color splashCard = Color(0x591D283C);
+  static const Color highlightCard = Color(0x401D283C);
+  static const Color highlightElevated = Color(0xB3172030);
+  static const Color scrollbarThumb = Color(0xBF1F2A3E);
+  static const Color scrimDesktop = Color(0x59000000);
+
+  static const List<String> monoFontFallback = [
+    'JetBrains Mono',
+    'Fira Code',
+    'DejaVu Sans Mono',
+    'monospace',
+  ];
 }
 
 class VoltTheme {
@@ -193,7 +208,7 @@ class VoltTheme {
       canvasColor: VoltColors.surface,
       dividerColor: VoltColors.borderSubtle,
       splashFactory: InkSparkle.splashFactory,
-      hoverColor: VoltColors.surfaceCardHover.withValues(alpha: 0.45),
+      hoverColor: VoltColors.hoverCard,
       iconTheme: const IconThemeData(color: VoltColors.textPrimary),
       primaryIconTheme: const IconThemeData(color: VoltColors.textPrimary),
       fontFamilyFallback: const [
@@ -479,7 +494,7 @@ class VoltTheme {
               states.contains(WidgetState.dragged)) {
             return VoltColors.borderStrong;
           }
-          return VoltColors.border.withValues(alpha: 0.75);
+          return VoltColors.scrollbarThumb;
         }),
       ),
       tooltipTheme: TooltipThemeData(

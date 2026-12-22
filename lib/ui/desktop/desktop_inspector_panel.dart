@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../model/device_models.dart';
 import '../../viewmodel/main_viewmodel.dart';
@@ -56,6 +55,8 @@ class DesktopInspectorPanel extends StatelessWidget {
           final accentColor =
               isShutter ? VoltColors.accentCyan : VoltColors.accentAmber;
           final accentBg = isShutter ? VoltColors.cyan14 : VoltColors.amber14;
+          final accentBorder =
+              isShutter ? VoltColors.cyan40 : VoltColors.amber35;
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -67,25 +68,17 @@ class DesktopInspectorPanel extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: isActive ? accentBg : VoltColors.surface,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: isActive
-                                  ? accentColor.withValues(alpha: 0.45)
-                                  : VoltColors.border,
-                            ),
-                          ),
-                          child: Icon(
-                            deviceTypeIcon(config.type),
-                            size: 19,
-                            color: isActive
-                                ? accentColor
-                                : VoltColors.textSecondary,
-                          ),
+                        VoltDeviceIconBadge(
+                          icon: deviceTypeIcon(config.type),
+                          isActive: isActive,
+                          size: 36,
+                          iconSize: 19,
+                          borderRadius: 10,
+                          activeColor: accentColor,
+                          activeBg: accentBg,
+                          activeBorder: accentBorder,
+                          inactiveBg: VoltColors.surface,
+                          inactiveBorder: VoltColors.border,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -137,13 +130,20 @@ class DesktopInspectorPanel extends StatelessWidget {
                         const SizedBox(width: 4),
                         _InspectorIconBtn(
                           icon: Icons.edit_outlined,
-                          tooltip: 'Modifier l\'appareil',
+                          tooltip: 'Modifier l\'appareil (Ctrl+E)',
                           onTap: onEdit,
                         ),
-                        const SizedBox(width: 4),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 6),
+                          child: SizedBox(
+                            width: 1,
+                            height: 16,
+                            child: ColoredBox(color: VoltColors.border),
+                          ),
+                        ),
                         _InspectorIconBtn(
                           icon: Icons.delete_outline_rounded,
-                          tooltip: 'Supprimer l\'appareil',
+                          tooltip: 'Supprimer l\'appareil (Suppr)',
                           color: VoltColors.accentCoral,
                           onTap: onDelete,
                         ),
@@ -268,6 +268,95 @@ class _InspectorSectionTitle extends StatelessWidget {
   }
 }
 
+const List<(String, int)> _kCountdownPresets = [
+  ('15m', 900),
+  ('30m', 1800),
+  ('1h', 3600),
+  ('2h', 7200),
+  ('Off', 0),
+];
+
+class _InspectorPowerCard extends StatelessWidget {
+  const _InspectorPowerCard({
+    required this.isOn,
+    required this.eyebrow,
+    required this.headline,
+    required this.tooltip,
+    required this.onToggle,
+    this.headlineSize = 22,
+  });
+
+  final bool isOn;
+  final String eyebrow;
+  final String headline;
+  final String tooltip;
+  final VoidCallback onToggle;
+  final double headlineSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isOn ? VoltColors.surfaceElevated : VoltColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isOn ? VoltColors.amber35 : VoltColors.border,
+        ),
+        boxShadow: isOn
+            ? const [
+                BoxShadow(
+                  color: VoltColors.amber08,
+                  blurRadius: 16,
+                  offset: Offset(0, 4),
+                ),
+              ]
+            : null,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  eyebrow,
+                  style: TextStyle(
+                    color:
+                        isOn ? VoltColors.accentAmber : VoltColors.textSecondary,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  headline,
+                  style: TextStyle(
+                    color: VoltColors.textPrimary,
+                    fontSize: headlineSize,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: headlineSize >= 20 ? -0.5 : -0.2,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          VoltPowerButton(
+            size: 46,
+            iconSize: 22,
+            isOn: isOn,
+            tooltip: tooltip,
+            onTap: onToggle,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _InspectorSmartPlugBody extends StatelessWidget {
   const _InspectorSmartPlugBody({
     required this.config,
@@ -291,106 +380,14 @@ class _InspectorSmartPlugBody extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: isOn ? VoltColors.surfaceElevated : VoltColors.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isOn ? VoltColors.amber35 : VoltColors.border,
-            ),
-            boxShadow: isOn
-                ? const [
-                    BoxShadow(
-                      color: VoltColors.amber08,
-                      blurRadius: 16,
-                      offset: Offset(0, 4),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isOn ? 'ALIMENTATION ACTIVE' : 'ÉTEINT',
-                      style: TextStyle(
-                        color: isOn
-                            ? VoltColors.accentAmber
-                            : VoltColors.textSecondary,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.8,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      hasPower
-                          ? '${state.power.watts.toStringAsFixed(1)} W'
-                          : (isOn ? 'Allumé' : 'Veille'),
-                      style: const TextStyle(
-                        color: VoltColors.textPrimary,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.5,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Tooltip(
-                message: isOn ? 'Éteindre' : 'Allumer',
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: isOn
-                        ? VoltColors.accentAmber
-                        : VoltColors.surfaceElevated,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isOn
-                          ? VoltColors.amber65
-                          : VoltColors.borderStrong,
-                      width: 1.2,
-                    ),
-                    boxShadow: isOn
-                        ? const [
-                            BoxShadow(
-                              color: VoltColors.amber35,
-                              blurRadius: 14,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    shape: const CircleBorder(),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () {
-                        HapticFeedback.mediumImpact();
-                        onToggle();
-                      },
-                      customBorder: const CircleBorder(),
-                      child: Icon(
-                        Icons.power_settings_new_rounded,
-                        size: 22,
-                        color: isOn
-                            ? VoltColors.background
-                            : VoltColors.textPrimary,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+        _InspectorPowerCard(
+          isOn: isOn,
+          eyebrow: isOn ? 'ALIMENTATION ACTIVE' : 'ÉTEINT',
+          headline: hasPower
+              ? '${state.power.watts.toStringAsFixed(1)} W'
+              : (isOn ? 'Allumé' : 'Veille'),
+          tooltip: isOn ? 'Éteindre' : 'Allumer',
+          onToggle: onToggle,
         ),
         const SizedBox(height: 16),
         const _InspectorSectionTitle('TÉLÉMÉTRIE'),
@@ -464,13 +461,7 @@ class _InspectorSmartPlugBody extends StatelessWidget {
           ),
           child: Row(
             children: [
-              for (final preset in const [
-                ('15m', 900),
-                ('30m', 1800),
-                ('1h', 3600),
-                ('2h', 7200),
-                ('Off', 0),
-              ])
+              for (final preset in _kCountdownPresets)
                 Expanded(
                   child: _PresetPillButton(
                     label: preset.$1,
@@ -510,108 +501,18 @@ class _InspectorMultiChannelBody extends StatelessWidget {
         .where((c) => state.channelStates[c.dpId] ?? false)
         .length;
     final unit = config.type == DeviceType.powerStrip ? 'prises' : 'canaux';
-
     final isAnyOn = activeCount > 0;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: isAnyOn ? VoltColors.surfaceElevated : VoltColors.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isAnyOn ? VoltColors.amber35 : VoltColors.border,
-            ),
-            boxShadow: isAnyOn
-                ? const [
-                    BoxShadow(
-                      color: VoltColors.amber08,
-                      blurRadius: 14,
-                      offset: Offset(0, 4),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isAnyOn ? 'ALIMENTATION ACTIVE' : 'TOUT ÉTEINT',
-                      style: TextStyle(
-                        color: isAnyOn
-                            ? VoltColors.accentAmber
-                            : VoltColors.textSecondary,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.8,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '$activeCount / ${config.channels.length} $unit actives',
-                      style: const TextStyle(
-                        color: VoltColors.textPrimary,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Tooltip(
-                message: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: isAnyOn
-                        ? VoltColors.accentAmber
-                        : VoltColors.surfaceElevated,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isAnyOn
-                          ? VoltColors.amber65
-                          : VoltColors.borderStrong,
-                      width: 1.2,
-                    ),
-                    boxShadow: isAnyOn
-                        ? const [
-                            BoxShadow(
-                              color: VoltColors.amber35,
-                              blurRadius: 12,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    shape: const CircleBorder(),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () {
-                        HapticFeedback.mediumImpact();
-                        onToggleAll(!isAnyOn);
-                      },
-                      customBorder: const CircleBorder(),
-                      child: Icon(
-                        Icons.power_settings_new_rounded,
-                        size: 20,
-                        color: isAnyOn
-                            ? VoltColors.background
-                            : VoltColors.textPrimary,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+        _InspectorPowerCard(
+          isOn: isAnyOn,
+          eyebrow: isAnyOn ? 'ALIMENTATION ACTIVE' : 'TOUT ÉTEINT',
+          headline: '$activeCount / ${config.channels.length} $unit actives',
+          headlineSize: 16,
+          tooltip: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
+          onToggle: () => onToggleAll(!isAnyOn),
         ),
         const SizedBox(height: 16),
         _InspectorSectionTitle(

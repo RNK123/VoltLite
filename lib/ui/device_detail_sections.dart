@@ -24,12 +24,13 @@ class _SmartPlugDetailSection extends StatelessWidget {
         Center(
           child: InkWell(
             onTap: () {
-              HapticFeedback.mediumImpact();
+              voltHapticImpact();
               onToggle();
             },
             customBorder: const CircleBorder(),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
               width: 152,
               height: 152,
               decoration: BoxDecoration(
@@ -39,6 +40,15 @@ class _SmartPlugDetailSection extends StatelessWidget {
                   color: isOn ? VoltColors.accentAmber : VoltColors.border,
                   width: 2.5,
                 ),
+                boxShadow: isOn
+                    ? const [
+                        BoxShadow(
+                          color: VoltColors.amber28,
+                          blurRadius: 24,
+                          spreadRadius: 2,
+                        ),
+                      ]
+                    : null,
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -307,7 +317,7 @@ class _MultiChannelDetailSection extends StatelessWidget {
                       value: on,
                       activeThumbColor: VoltColors.accentAmber,
                       onChanged: (_) {
-                        HapticFeedback.selectionClick();
+                        voltHapticSelection();
                         onToggleChannel(ch.dpId);
                       },
                     ),

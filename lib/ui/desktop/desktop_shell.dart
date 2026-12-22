@@ -143,6 +143,19 @@ class _DesktopShellState extends State<DesktopShell> {
     }
   }
 
+  void _handleEditSelected() {
+    if (_searchFocus.hasFocus || _selectedDeviceId == null) return;
+    if (widget.viewModel.findDevice(_selectedDeviceId!) != null) {
+      _openAddEditModal(existingDeviceId: _selectedDeviceId);
+    }
+  }
+
+  void _handleDeleteSelected() {
+    if (_searchFocus.hasFocus || _selectedDeviceId == null) return;
+    final dev = widget.viewModel.findDevice(_selectedDeviceId!);
+    if (dev != null) _confirmDeleteDevice(dev);
+  }
+
   void _handleEscape() {
     if (_searchOpen || _searchFocus.hasFocus || _searchQuery.isNotEmpty) {
       _closeSearch();
@@ -173,6 +186,9 @@ class _DesktopShellState extends State<DesktopShell> {
             _openSearch,
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
             _openAddEditModal(),
+        const SingleActivator(LogicalKeyboardKey.keyE, control: true):
+            _handleEditSelected,
+        const SingleActivator(LogicalKeyboardKey.delete): _handleDeleteSelected,
         const SingleActivator(LogicalKeyboardKey.keyR, control: true):
             vm.rescanAndHealAllLanIps,
         const SingleActivator(LogicalKeyboardKey.f5):
@@ -260,13 +276,7 @@ class _DesktopShellState extends State<DesktopShell> {
                               viewModel: vm,
                             ),
                             onOpenUpdate: () {
-                              final current = vm.updateState.value;
-                              final hasActive = current is UpdateAvailable ||
-                                  current is UpdateChecking ||
-                                  current is UpdateDownloading ||
-                                  current is UpdateVerifying ||
-                                  current is UpdateReadyToInstall;
-                              if (!hasActive) {
+                              if (!vm.updateState.value.isWorkflowActive) {
                                 vm.checkForUpdatesManual();
                               }
                               showUpdateDialog(
@@ -314,29 +324,54 @@ class _DesktopShellState extends State<DesktopShell> {
                           ),
                         ],
                       ),
-                      if (inspectorWidget != null) ...[
-                        Positioned.fill(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () =>
-                                setState(() => _selectedDeviceId = null),
-                            child: const ColoredBox(
-                              color: Color(0x88000000),
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          ignoring: inspectorWidget == null,
+                          child: AnimatedOpacity(
+                            opacity: inspectorWidget != null ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () =>
+                                  setState(() => _selectedDeviceId = null),
+                              child: const ColoredBox(
+                                color: VoltColors.scrimDesktop,
+                              ),
                             ),
                           ),
                         ),
-                        Positioned(
-                          top: 0,
-                          bottom: 0,
-                          right: 0,
-                          child: Material(
-                            color: Colors.transparent,
-                            elevation: 18,
-                            shadowColor: const Color(0xAA000000),
-                            child: inspectorWidget,
+                      ),
+                      Positioned(
+                        top: 0,
+                        bottom: 0,
+                        right: 0,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) =>
+                              SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0.18, 0),
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child: FadeTransition(
+                              opacity: animation,
+                              child: child,
+                            ),
                           ),
+                          child: inspectorWidget != null
+                              ? Material(
+                                  key: ValueKey('panel-$effectiveSelectedId'),
+                                  color: Colors.transparent,
+                                  elevation: 16,
+                                  shadowColor: const Color(0x88000000),
+                                  child: inspectorWidget,
+                                )
+                              : const SizedBox.shrink(),
                         ),
-                      ],
+                      ),
                     ],
                   );
                 },
@@ -453,14 +488,17 @@ class _DesktopTopBar extends StatelessWidget {
         ),
       ),
       child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1080),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 16 : 24,
-              vertical: 12,
-            ),
-            child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1080),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 16 : 24,
+                  vertical: 12,
+                ),
+                child: Row(
               children: [
                 // Brand + live status pill
                 Container(
@@ -535,65 +573,71 @@ class _DesktopTopBar extends StatelessWidget {
                 ),
                 SizedBox(width: compact ? 8 : 12),
                 // Right action controls
-                if (searchOpen)
-                  SizedBox(
-                    width: compact ? 136 : 206,
-                    height: 34,
-                    child: TextField(
-                      controller: searchController,
-                      focusNode: searchFocus,
-                      onChanged: onSearchChanged,
-                      style: const TextStyle(
-                        color: VoltColors.textPrimary,
-                        fontSize: 12.5,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: 'Rechercher…',
-                        hintStyle: const TextStyle(
-                          color: VoltColors.textSecondary,
-                          fontSize: 12.5,
-                        ),
-                        fillColor: VoltColors.surface,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        prefixIcon: const Icon(
-                          Icons.search_rounded,
-                          size: 16,
-                          color: VoltColors.textSecondary,
-                        ),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 32,
-                        ),
-                        suffixIcon: IconButton(
-                          tooltip: 'Fermer la recherche (Échap)',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 28,
-                            minHeight: 28,
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 170),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: searchOpen
+                      ? SizedBox(
+                          key: const ValueKey('search-field'),
+                          width: compact ? 136 : 206,
+                          height: 34,
+                          child: TextField(
+                            controller: searchController,
+                            focusNode: searchFocus,
+                            onChanged: onSearchChanged,
+                            style: const TextStyle(
+                              color: VoltColors.textPrimary,
+                              fontSize: 12.5,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: 'Rechercher…',
+                              hintStyle: const TextStyle(
+                                color: VoltColors.textSecondary,
+                                fontSize: 12.5,
+                              ),
+                              fillColor: VoltColors.surface,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 16,
+                                color: VoltColors.textSecondary,
+                              ),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 32,
+                                minHeight: 32,
+                              ),
+                              suffixIcon: IconButton(
+                                tooltip: 'Fermer la recherche (Échap)',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                onPressed: onCloseSearch,
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  size: 15,
+                                  color: VoltColors.textSecondary,
+                                ),
+                              ),
+                              suffixIconConstraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                            ),
                           ),
-                          onPressed: onCloseSearch,
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            size: 15,
-                            color: VoltColors.textSecondary,
-                          ),
+                        )
+                      : _HeaderIconButton(
+                          key: const ValueKey('search-btn'),
+                          icon: Icons.search_rounded,
+                          tooltip: 'Rechercher (Ctrl+K)',
+                          onTap: onOpenSearch,
                         ),
-                        suffixIconConstraints: const BoxConstraints(
-                          minWidth: 28,
-                          minHeight: 28,
-                        ),
-                      ),
-                    ),
-                  )
-                else
-                  _HeaderIconButton(
-                    icon: Icons.search_rounded,
-                    tooltip: 'Rechercher (Ctrl+K)',
-                    onTap: onOpenSearch,
-                  ),
+                ),
                 const SizedBox(width: 8),
                 _LocalModePill(
                   localOnly: viewModel.localOnlyMode,
@@ -622,15 +666,10 @@ class _DesktopTopBar extends StatelessWidget {
                 ValueListenableBuilder<UpdateState>(
                   valueListenable: viewModel.updateState,
                   builder: (_, upState, __) {
-                    final hasUpdate = upState is UpdateAvailable ||
-                        upState is UpdateDownloading ||
-                        upState is UpdateVerifying ||
-                        upState is UpdateReadyToInstall;
+                    final hasUpdate = upState.hasActionableUpdate;
                     return _HeaderIconButton(
                       icon: Icons.system_update_alt_rounded,
-                      tooltip: hasUpdate
-                          ? 'Mise à jour disponible'
-                          : 'Mises à jour',
+                      tooltip: upState.bannerLabel ?? 'Mises à jour',
                       badgeDot: hasUpdate,
                       onTap: onOpenUpdate,
                     );
@@ -664,6 +703,18 @@ class _DesktopTopBar extends StatelessWidget {
               ],
             ),
           ),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: viewModel.isScanning,
+              builder: (_, scanning, __) => scanning
+                  ? const LinearProgressIndicator(
+                      minHeight: 2,
+                      backgroundColor: Colors.transparent,
+                      color: VoltColors.accentAmber,
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
         ),
       ),
     );

@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../model/device_models.dart';
 import '../theme/volt_theme.dart';
@@ -250,9 +249,8 @@ class _DesktopCardFrameState extends State<_DesktopCardFrame> {
             child: InkWell(
               onTap: widget.onTap,
               hoverColor: Colors.transparent,
-              splashColor: VoltColors.surfaceCardHover.withValues(alpha: 0.45),
-              highlightColor:
-                  VoltColors.surfaceCardHover.withValues(alpha: 0.25),
+              splashColor: VoltColors.hoverCard,
+              highlightColor: VoltColors.highlightCard,
               child: Padding(
                 padding: const EdgeInsets.all(18),
                 child: widget.builder(_hovered),
@@ -305,26 +303,9 @@ class _DesktopCompactCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color:
-                          isOn ? VoltColors.amber16 : VoltColors.surfaceMuted,
-                      borderRadius: BorderRadius.circular(11),
-                      border: Border.all(
-                        color: isOn
-                            ? VoltColors.amber35
-                            : VoltColors.borderSubtle,
-                      ),
-                    ),
-                    child: Icon(
-                      deviceTypeIcon(config.type),
-                      size: 20,
-                      color: isOn
-                          ? VoltColors.accentAmber
-                          : VoltColors.textSecondary,
-                    ),
+                  VoltDeviceIconBadge(
+                    icon: deviceTypeIcon(config.type),
+                    isActive: isOn,
                   ),
                   const SizedBox(width: 10),
                   Flexible(
@@ -340,13 +321,12 @@ class _DesktopCompactCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  _CirclePowerButton(
+                  VoltPowerButton(
+                    size: 48,
+                    iconSize: 24,
                     isOn: isOn,
                     tooltip: isOn ? 'Éteindre' : 'Allumer',
-                    onTap: () {
-                      HapticFeedback.mediumImpact();
-                      onQuickToggle();
-                    },
+                    onTap: onQuickToggle,
                   ),
                 ],
               ),
@@ -419,79 +399,6 @@ class _DesktopCompactCard extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _CirclePowerButton extends StatefulWidget {
-  const _CirclePowerButton({
-    required this.isOn,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  final bool isOn;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  State<_CirclePowerButton> createState() => _CirclePowerButtonState();
-}
-
-class _CirclePowerButtonState extends State<_CirclePowerButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final on = widget.isOn;
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: on
-                ? VoltColors.accentAmber
-                : (_hovered
-                    ? VoltColors.surfaceCardHover
-                    : VoltColors.surfaceElevated),
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: on
-                  ? VoltColors.amber65
-                  : (_hovered ? VoltColors.textSecondary : VoltColors.borderStrong),
-              width: 1.2,
-            ),
-            boxShadow: on
-                ? const [
-                    BoxShadow(
-                      color: VoltColors.amber35,
-                      blurRadius: 12,
-                    ),
-                  ]
-                : null,
-          ),
-          child: Material(
-            color: Colors.transparent,
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: widget.onTap,
-              customBorder: const CircleBorder(),
-              child: Icon(
-                Icons.power_settings_new_rounded,
-                size: 24,
-                color: on ? VoltColors.background : VoltColors.textPrimary,
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

@@ -7,6 +7,7 @@ import 'device_bento_cards.dart';
 import 'home_dialogs.dart';
 import 'theme/volt_theme.dart';
 import 'update_dialog.dart';
+import 'volt_components.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({
@@ -46,6 +47,7 @@ class HomeScreen extends StatelessWidget {
                   viewModel: viewModel,
                   onAddDevice: onAddDevice,
                 ),
+                const Divider(height: 1, color: VoltColors.borderSubtle),
                 if (devices.isEmpty)
                   Expanded(
                     child: _EmptyDevicesState(
@@ -88,16 +90,6 @@ class _HomeTopBar extends StatelessWidget {
 
   final MainViewModel viewModel;
   final VoidCallback onAddDevice;
-
-  static String? _updateBannerText(UpdateState state) {
-    return switch (state) {
-      UpdateAvailable(:final release) => 'Mise à jour v${release.version}',
-      UpdateDownloading(:final release) => 'Mise à jour v${release.version}',
-      UpdateVerifying(:final release) => 'Mise à jour v${release.version}',
-      UpdateReadyToInstall(:final release) => 'Installer v${release.version}',
-      _ => null,
-    };
-  }
 
   static String _formatSubtitle(
     List<DeviceConfig> devices,
@@ -215,7 +207,7 @@ class _HomeTopBar extends StatelessWidget {
           ValueListenableBuilder<UpdateState>(
             valueListenable: viewModel.updateState,
             builder: (_, upState, __) {
-              final banner = _updateBannerText(upState);
+              final banner = upState.bannerLabel;
               if (banner == null) return const SizedBox.shrink();
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
@@ -421,7 +413,7 @@ class _HomeOptionsSheet extends StatelessWidget {
               ValueListenableBuilder<UpdateState>(
                 valueListenable: viewModel.updateState,
                 builder: (_, upState, __) {
-                  final badgeText = _HomeTopBar._updateBannerText(upState);
+                  final badgeText = upState.bannerLabel;
                   return _SheetActionTile(
                     icon: Icons.system_update_alt_rounded,
                     iconColor: badgeText != null
@@ -461,13 +453,7 @@ class _HomeOptionsSheet extends StatelessWidget {
                           ),
                     onTap: () {
                       Navigator.of(context).pop();
-                      final current = viewModel.updateState.value;
-                      final hasActive = current is UpdateAvailable ||
-                          current is UpdateChecking ||
-                          current is UpdateDownloading ||
-                          current is UpdateVerifying ||
-                          current is UpdateReadyToInstall;
-                      if (!hasActive) {
+                      if (!viewModel.updateState.value.isWorkflowActive) {
                         viewModel.checkForUpdatesManual();
                       }
                       showUpdateDialog(
@@ -513,8 +499,8 @@ class _SheetActionTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        highlightColor: VoltColors.surfaceElevated.withValues(alpha: 0.7),
-        splashColor: VoltColors.surfaceCardHover.withValues(alpha: 0.5),
+        highlightColor: VoltColors.highlightElevated,
+        splashColor: VoltColors.hoverCard,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           decoration: BoxDecoration(
@@ -590,6 +576,7 @@ class _RoomFilterRow extends StatelessWidget {
     required String label,
     required bool selected,
     required VoidCallback onTap,
+    IconData? icon,
   }) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
@@ -601,6 +588,14 @@ class _RoomFilterRow extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
         ),
+        avatar: icon != null
+            ? Icon(
+                icon,
+                size: 15,
+                color:
+                    selected ? VoltColors.accentAmber : VoltColors.textSecondary,
+              )
+            : null,
         label: Text(
           label,
           style: TextStyle(
@@ -623,10 +618,10 @@ class _RoomFilterRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 44,
+      height: 46,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
         children: [
           _buildChip(
             label: 'Tous',
@@ -635,6 +630,7 @@ class _RoomFilterRow extends StatelessWidget {
           ),
           for (final room in rooms)
             _buildChip(
+              icon: roomIcon(room),
               label: room,
               selected: selectedRoom == room,
               onTap: () => onSelectRoom(room),
@@ -715,57 +711,65 @@ class _EmptyDevicesState extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 68,
-                height: 68,
-                decoration: BoxDecoration(
-                  color: VoltColors.amber14,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: VoltColors.amber35),
+          padding: const EdgeInsets.all(20),
+          child: Container(
+            padding: const EdgeInsets.all(26),
+            decoration: BoxDecoration(
+              color: VoltColors.surface,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: VoltColors.border),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: VoltColors.amber14,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: VoltColors.amber35),
+                  ),
+                  child: const Icon(
+                    Icons.bolt_rounded,
+                    color: VoltColors.accentAmber,
+                    size: 34,
+                  ),
                 ),
-                child: const Icon(
-                  Icons.bolt_rounded,
-                  color: VoltColors.accentAmber,
-                  size: 36,
+                const SizedBox(height: 18),
+                const Text(
+                  'Aucun appareil configuré',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: VoltColors.textPrimary,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 18),
-              const Text(
-                'Aucun appareil configuré',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: VoltColors.textPrimary,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
+                const SizedBox(height: 8),
+                const Text(
+                  'Appairez un nouvel appareil ou importez vos équipements Tuya / Smart Life pour un contrôle local instantané.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: VoltColors.textSecondary,
+                    fontSize: 13.5,
+                    height: 1.45,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Appairez un nouvel appareil ou importez vos équipements Tuya / Smart Life pour un contrôle local instantané.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: VoltColors.textSecondary,
-                  fontSize: 14,
-                  height: 1.45,
+                const SizedBox(height: 22),
+                FilledButton.icon(
+                  onPressed: onAddDevice,
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Ajouter / Appairer un appareil'),
                 ),
-              ),
-              const SizedBox(height: 22),
-              FilledButton.icon(
-                onPressed: onAddDevice,
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('Ajouter / Appairer un appareil'),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: onOpenSync,
-                icon: const Icon(Icons.sync_rounded, size: 18),
-                label: const Text('Synchroniser depuis le téléphone'),
-              ),
-            ],
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: onOpenSync,
+                  icon: const Icon(Icons.sync_rounded, size: 18),
+                  label: const Text('Synchroniser depuis le téléphone'),
+                ),
+              ],
+            ),
           ),
         ),
       ),

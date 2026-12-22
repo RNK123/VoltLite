@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../model/device_models.dart';
 import 'theme/volt_theme.dart';
@@ -44,15 +43,12 @@ class DeviceBentoSlot extends StatelessWidget {
             state: state,
             onOpen: () => onOpenDevice(device.id),
             onToggleChannel: (dpId) {
-              HapticFeedback.selectionClick();
+              voltHapticSelection();
               onToggleChannel(device.id, dpId);
             },
-            onToggleAll: (turnOn) {
-              HapticFeedback.mediumImpact();
-              onToggleAllChannels(device.id, turnOn);
-            },
+            onToggleAll: (turnOn) => onToggleAllChannels(device.id, turnOn),
             onRenameChannel: (ch) {
-              HapticFeedback.mediumImpact();
+              voltHapticImpact();
               onRequestRenameChannel(device.id, ch);
             },
           );
@@ -71,10 +67,7 @@ class DeviceBentoSlot extends StatelessWidget {
           config: device,
           state: state,
           onOpen: () => onOpenDevice(device.id),
-          onQuickToggle: () {
-            HapticFeedback.mediumImpact();
-            onToggleChannel(device.id, device.primaryDpId);
-          },
+          onQuickToggle: () => onToggleChannel(device.id, device.primaryDpId),
         );
       },
     );
@@ -114,7 +107,7 @@ class _BentoCardShell extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          hoverColor: VoltColors.surfaceCardHover.withValues(alpha: 0.35),
+          hoverColor: VoltColors.splashCard,
           child: Padding(
             padding: padding,
             child: child,
@@ -156,39 +149,25 @@ class _CompactDeviceBentoCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: isOn ? VoltColors.amber18 : VoltColors.bg70,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  deviceTypeIcon(config.type),
-                  size: 21,
-                  color: isOn ? VoltColors.accentAmber : VoltColors.textSecondary,
-                ),
+              VoltDeviceIconBadge(
+                icon: deviceTypeIcon(config.type),
+                isActive: isOn,
+                size: 40,
+                iconSize: 21,
+                borderRadius: 12,
+                activeBg: VoltColors.amber18,
+                inactiveBg: VoltColors.bg70,
+                inactiveBorder: Colors.transparent,
               ),
-              InkWell(
+              VoltPowerButton(
+                size: 46,
+                iconSize: 22,
+                isOn: isOn,
+                tooltip: isOn ? 'Éteindre' : 'Allumer',
+                inactiveFill: VoltColors.background,
+                inactiveBorder: VoltColors.border,
+                inactiveIconColor: VoltColors.textSecondary,
                 onTap: onQuickToggle,
-                customBorder: const CircleBorder(),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: isOn ? VoltColors.accentAmber : VoltColors.background,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isOn ? VoltColors.amber65 : VoltColors.border,
-                    ),
-                  ),
-                  child: Icon(
-                    Icons.power_settings_new_rounded,
-                    size: 22,
-                    color: isOn ? VoltColors.background : VoltColors.textSecondary,
-                  ),
-                ),
               ),
             ],
           ),
@@ -265,19 +244,15 @@ class _PowerStripBentoCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: isAnyOn ? VoltColors.amber18 : VoltColors.bg70,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  deviceTypeIcon(config.type),
-                  size: 21,
-                  color:
-                      isAnyOn ? VoltColors.accentAmber : VoltColors.textSecondary,
-                ),
+              VoltDeviceIconBadge(
+                icon: deviceTypeIcon(config.type),
+                isActive: isAnyOn,
+                size: 40,
+                iconSize: 21,
+                borderRadius: 12,
+                activeBg: VoltColors.amber18,
+                inactiveBg: VoltColors.bg70,
+                inactiveBorder: Colors.transparent,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -304,36 +279,15 @@ class _PowerStripBentoCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              Tooltip(
-                message: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
-                child: Semantics(
-                  button: true,
-                  label: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
-                  child: InkWell(
-                    onTap: () => onToggleAll(!isAnyOn),
-                    customBorder: const CircleBorder(),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color:
-                            isAnyOn ? VoltColors.accentAmber : VoltColors.background,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: isAnyOn ? VoltColors.amber65 : VoltColors.border,
-                        ),
-                      ),
-                      child: Icon(
-                        Icons.power_settings_new_rounded,
-                        size: 23,
-                        color: isAnyOn
-                            ? VoltColors.background
-                            : VoltColors.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
+              VoltPowerButton(
+                size: 46,
+                iconSize: 23,
+                isOn: isAnyOn,
+                tooltip: isAnyOn ? 'Tout éteindre' : 'Tout allumer',
+                inactiveFill: VoltColors.background,
+                inactiveBorder: VoltColors.border,
+                inactiveIconColor: VoltColors.textSecondary,
+                onTap: () => onToggleAll(!isAnyOn),
               ),
             ],
           ),
@@ -507,18 +461,15 @@ class _RollerShutterBentoCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: VoltColors.cyan14,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(
-                  Icons.blinds_rounded,
-                  size: 21,
-                  color: VoltColors.accentCyan,
-                ),
+              const VoltDeviceIconBadge(
+                icon: Icons.blinds_rounded,
+                isActive: true,
+                size: 40,
+                iconSize: 21,
+                borderRadius: 12,
+                activeColor: VoltColors.accentCyan,
+                activeBg: VoltColors.cyan14,
+                activeBorder: VoltColors.cyan28,
               ),
               const SizedBox(width: 12),
               Expanded(
