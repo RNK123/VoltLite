@@ -18,6 +18,10 @@ bool needsControllerReconnect(DeviceConfig? existing, DeviceConfig updated) =>
     existing.localKey != updated.localKey ||
     existing.protocolVersion != updated.protocolVersion ||
     existing.type != updated.type ||
+    existing.provider != updated.provider ||
+    existing.vesyncCid != updated.vesyncCid ||
+    existing.vesyncConfigModule != updated.vesyncConfigModule ||
+    existing.vesyncRegion != updated.vesyncRegion ||
     !listEquals(existing.channels, updated.channels) ||
     existing.shutterControlDp != updated.shutterControlDp ||
     existing.shutterOpenValue != updated.shutterOpenValue ||
@@ -117,6 +121,68 @@ DeviceConfig mergeImportedDevice({
   return (devices: mutable, changed: changed);
 }
 
+({List<DeviceConfig> devices, List<DeviceConfig> changed}) mergeVeSyncBatch(
+  List<DeviceConfig> current,
+  List<VeSyncImportedDevice> imported,
+) {
+  final mutable = List<DeviceConfig>.of(current);
+  final indexByCid = <String, int>{};
+  for (var i = 0; i < mutable.length; i++) {
+    final d = mutable[i];
+    if (d.vesyncCid.isNotEmpty) indexByCid[d.vesyncCid] = i;
+    indexByCid[d.id] = i;
+  }
+  final changed = <DeviceConfig>[];
+  for (final item in imported) {
+    final canonicalId = 'vesync-${item.cid}';
+    final existingIdx = indexByCid[item.cid] ?? indexByCid[canonicalId];
+    final existing = existingIdx != null ? mutable[existingIdx] : null;
+    final merged = (existing ??
+            DeviceConfig(
+              id: canonicalId,
+              name: item.name,
+              room: item.room.trim().isNotEmpty ? item.room.trim() : 'Maison',
+              type: DeviceType.airPurifier,
+              deviceId: item.cid,
+              channels: const [ChannelConfig(dpId: 1, name: 'Purificateur')],
+              provider: 'vesync',
+            ))
+        .copyWith(
+      name: existing != null && existing.name.trim().isNotEmpty
+          ? existing.name
+          : item.name,
+      room: existing != null && existing.room.trim().isNotEmpty
+          ? existing.room
+          : (item.room.trim().isNotEmpty ? item.room.trim() : 'Maison'),
+      type: DeviceType.airPurifier,
+      deviceId: item.cid,
+      provider: 'vesync',
+      vesyncCid: item.cid,
+      vesyncConfigModule: item.configModule.isNotEmpty
+          ? item.configModule
+          : (existing?.vesyncConfigModule ?? ''),
+      vesyncDeviceType: item.deviceType.isNotEmpty
+          ? item.deviceType
+          : (existing?.vesyncDeviceType ?? ''),
+      vesyncRegion: item.region.isNotEmpty
+          ? item.region
+          : (existing?.vesyncRegion ?? 'EU'),
+      vesyncUuid:
+          item.uuid.isNotEmpty ? item.uuid : (existing?.vesyncUuid ?? ''),
+      vesyncMac: item.mac.isNotEmpty ? item.mac : (existing?.vesyncMac ?? ''),
+    );
+    if (existingIdx != null) {
+      mutable[existingIdx] = merged;
+    } else {
+      indexByCid[item.cid] = mutable.length;
+      indexByCid[merged.id] = mutable.length;
+      mutable.add(merged);
+    }
+    if (needsControllerReconnect(existing, merged)) changed.add(merged);
+  }
+  return (devices: mutable, changed: changed);
+}
+
 ({List<DeviceConfig> devices, List<DeviceConfig> toReconnect})
     mergeExportedDevicesBatch(
   List<DeviceConfig> current,
@@ -125,21 +191,45 @@ DeviceConfig mergeImportedDevice({
   final mutable = List<DeviceConfig>.of(current);
   final indexById = <String, int>{};
   final indexByDevId = <String, int>{};
+  final indexByVeSyncCid = <String, int>{};
   for (var i = 0; i < mutable.length; i++) {
     indexById[mutable[i].id] = i;
     if (mutable[i].deviceId.isNotEmpty) {
       indexByDevId[mutable[i].deviceId] = i;
     }
+    if (mutable[i].vesyncCid.isNotEmpty) {
+      indexByVeSyncCid[mutable[i].vesyncCid] = i;
+    }
   }
   final toReconnect = <DeviceConfig>[];
   for (final item in imported) {
     final existingIdx = indexById[item.id] ??
+        (item.vesyncCid.isNotEmpty ? indexByVeSyncCid[item.vesyncCid] : null) ??
         (item.deviceId.isNotEmpty ? indexByDevId[item.deviceId] : null);
     final existing = existingIdx != null ? mutable[existingIdx] : null;
+    final mergedChannels = existing == null || item.channels.isEmpty
+        ? item.channels
+        : () {
+            final existingNames = {
+              for (final ch in existing.channels) ch.dpId: ch.name,
+            };
+            return item.channels.map((ch) {
+              if (isGenericChannelName(ch.name)) {
+                final prev = existingNames[ch.dpId]?.trim();
+                if (prev != null &&
+                    prev.isNotEmpty &&
+                    !isGenericChannelName(prev)) {
+                  return ch.copyWith(name: prev);
+                }
+              }
+              return ch;
+            }).toList();
+          }();
     final normalized = existing != null
         ? item.copyWith(
             id: existing.id,
             ip: item.ip.isNotEmpty ? item.ip : existing.ip,
+            channels: mergedChannels,
           )
         : item;
     if (existingIdx != null) {
@@ -148,6 +238,9 @@ DeviceConfig mergeImportedDevice({
       indexById[normalized.id] = mutable.length;
       if (normalized.deviceId.isNotEmpty) {
         indexByDevId[normalized.deviceId] = mutable.length;
+      }
+      if (normalized.vesyncCid.isNotEmpty) {
+        indexByVeSyncCid[normalized.vesyncCid] = mutable.length;
       }
       mutable.add(normalized);
     }

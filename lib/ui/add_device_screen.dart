@@ -463,6 +463,10 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
   }
 
   Widget _buildManualForm() {
+    final isVeSyncEdit = _existing?.isVeSync ?? false;
+    final manualTypes = DeviceType.values
+        .where((t) => t != DeviceType.airPurifier || isVeSyncEdit)
+        .toList();
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Center(
@@ -487,102 +491,106 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                   controller: _roomCtrl,
                   decoration: const InputDecoration(labelText: 'Pièce'),
                 ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<DeviceType>(
-                  initialValue: _type,
-                  isExpanded: true,
-                  dropdownColor: VoltColors.surfaceElevated,
-                  iconEnabledColor: VoltColors.textSecondary,
-                  style: const TextStyle(
-                    color: VoltColors.textPrimary,
-                    fontSize: 13.5,
-                  ),
-                  decoration: const InputDecoration(labelText: 'Type'),
-                  items: [
-                    for (final t in DeviceType.values)
-                      DropdownMenuItem(
-                        value: t,
-                        child: Text(
-                          deviceTypeLabel(t),
-                          style: const TextStyle(color: VoltColors.textPrimary),
-                        ),
-                      ),
-                  ],
-                  onChanged: (t) {
-                    if (t == null) return;
-                    setState(() {
-                      _type = t;
-                      if (t == DeviceType.powerStrip && _channels.length < 3) {
-                        _channels = [
-                          for (var i = 1; i <= 4; i++)
-                            ChannelConfig(
-                              dpId: i,
-                              name: 'Prise $i',
-                              commandCode: 'switch_$i',
-                            ),
-                        ];
-                      } else if (_channels.isEmpty &&
-                          t != DeviceType.rollerShutter) {
-                        _channels = [
-                          const ChannelConfig(dpId: 1, name: 'Principal'),
-                        ];
-                      }
-                    });
-                  },
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _ipCtrl,
-                        decoration:
-                            const InputDecoration(labelText: 'IP locale'),
-                      ),
+                if (!isVeSyncEdit) ...[
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<DeviceType>(
+                    initialValue: _type,
+                    isExpanded: true,
+                    dropdownColor: VoltColors.surfaceElevated,
+                    iconEnabledColor: VoltColors.textSecondary,
+                    style: const TextStyle(
+                      color: VoltColors.textPrimary,
+                      fontSize: 13.5,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: DropdownButtonFormField<TuyaProtocolVersion>(
-                        initialValue: _version,
-                        isExpanded: true,
-                        dropdownColor: VoltColors.surfaceElevated,
-                        iconEnabledColor: VoltColors.textSecondary,
-                        style: const TextStyle(
-                          color: VoltColors.textPrimary,
-                          fontSize: 13.5,
+                    decoration: const InputDecoration(labelText: 'Type'),
+                    items: [
+                      for (final t in manualTypes)
+                        DropdownMenuItem(
+                          value: t,
+                          child: Text(
+                            deviceTypeLabel(t),
+                            style:
+                                const TextStyle(color: VoltColors.textPrimary),
+                          ),
                         ),
-                        decoration:
-                            const InputDecoration(labelText: 'Protocole'),
-                        items: [
-                          for (final v in TuyaProtocolVersion.values)
-                            DropdownMenuItem(
-                              value: v,
-                              child: Text(
-                                v.code,
-                                style: const TextStyle(
-                                  color: VoltColors.textPrimary,
+                    ],
+                    onChanged: (t) {
+                      if (t == null) return;
+                      setState(() {
+                        _type = t;
+                        if (t == DeviceType.powerStrip &&
+                            _channels.length < 3) {
+                          _channels = [
+                            for (var i = 1; i <= 4; i++)
+                              ChannelConfig(
+                                dpId: i,
+                                name: 'Prise $i',
+                                commandCode: 'switch_$i',
+                              ),
+                          ];
+                        } else if (_channels.isEmpty &&
+                            t != DeviceType.rollerShutter) {
+                          _channels = [
+                            const ChannelConfig(dpId: 1, name: 'Principal'),
+                          ];
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: _ipCtrl,
+                          decoration:
+                              const InputDecoration(labelText: 'IP locale'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<TuyaProtocolVersion>(
+                          initialValue: _version,
+                          isExpanded: true,
+                          dropdownColor: VoltColors.surfaceElevated,
+                          iconEnabledColor: VoltColors.textSecondary,
+                          style: const TextStyle(
+                            color: VoltColors.textPrimary,
+                            fontSize: 13.5,
+                          ),
+                          decoration:
+                              const InputDecoration(labelText: 'Protocole'),
+                          items: [
+                            for (final v in TuyaProtocolVersion.values)
+                              DropdownMenuItem(
+                                value: v,
+                                child: Text(
+                                  v.code,
+                                  style: const TextStyle(
+                                    color: VoltColors.textPrimary,
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => _version = v);
-                        },
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setState(() => _version = v);
+                          },
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _devIdCtrl,
-                  decoration: const InputDecoration(labelText: 'Device ID'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _localKeyCtrl,
-                  decoration: const InputDecoration(labelText: 'Local Key'),
-                ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _devIdCtrl,
+                    decoration: const InputDecoration(labelText: 'Device ID'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _localKeyCtrl,
+                    decoration: const InputDecoration(labelText: 'Local Key'),
+                  ),
+                ],
                 if (_type == DeviceType.rollerShutter) ...[
                   const SizedBox(height: 10),
                   SwitchListTile(

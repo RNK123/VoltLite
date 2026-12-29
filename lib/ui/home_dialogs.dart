@@ -215,6 +215,25 @@ Future<void> showPrivacyDialog({
                   ],
                 ),
                 const SizedBox(height: 8),
+                if (viewModel.hasVeSyncToken) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: viewModel.clearVeSyncToken,
+                          icon: const Icon(Icons.air_rounded, size: 17),
+                          label: Text(
+                            'Déconnecter VeSync (${viewModel.vesyncToken?.email.isNotEmpty == true ? viewModel.vesyncToken!.email : 'connecté'})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Row(
                   children: [
                     Expanded(

@@ -31,6 +31,9 @@ class _DesktopDeviceWorkspace extends StatelessWidget {
       onToggleAllChannels: (on) => viewModel.toggleAllChannels(dev.id, on),
       onControlShutter: (act) => viewModel.controlShutter(dev.id, act),
       onSetShutterPosition: (pct) => viewModel.setShutterPosition(dev.id, pct),
+      onPurifierPower: (on) => viewModel.setPurifierPower(dev.id, on),
+      onPurifierMode: (mode) => viewModel.setPurifierMode(dev.id, mode),
+      onPurifierFanLevel: (lvl) => viewModel.setPurifierFanLevel(dev.id, lvl),
       onRequestRenameChannel: (ch) => showRenameChannelDialog(
         context: context,
         channel: ch,

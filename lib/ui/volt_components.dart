@@ -22,6 +22,7 @@ IconData deviceTypeIcon(DeviceType type) => switch (type) {
       DeviceType.powerStrip => Icons.electrical_services_rounded,
       DeviceType.wallSwitch => Icons.toggle_on_rounded,
       DeviceType.rollerShutter => Icons.blinds_rounded,
+      DeviceType.airPurifier => Icons.air_rounded,
     };
 
 IconData roomIcon(String room) {
@@ -68,6 +69,43 @@ String deviceTypeLabel(DeviceType type) => switch (type) {
       DeviceType.powerStrip => 'Multiprise',
       DeviceType.wallSwitch => 'Interrupteur',
       DeviceType.rollerShutter => 'Volet roulant',
+      DeviceType.airPurifier => 'Purificateur d\'air',
+    };
+
+({String label, Color color, Color bg, Color border}) airQualityMeta(
+  int level,
+) =>
+    switch (level.clamp(1, 4)) {
+      1 => (
+          label: 'Très bonne',
+          color: VoltColors.accentEmerald,
+          bg: VoltColors.emerald14,
+          border: VoltColors.emerald40,
+        ),
+      2 => (
+          label: 'Bonne',
+          color: VoltColors.accentCyan,
+          bg: VoltColors.cyan14,
+          border: VoltColors.cyan40,
+        ),
+      3 => (
+          label: 'Modérée',
+          color: VoltColors.accentAmber,
+          bg: VoltColors.amber14,
+          border: VoltColors.amber35,
+        ),
+      _ => (
+          label: 'Mauvaise',
+          color: VoltColors.accentCoral,
+          bg: VoltColors.coral14,
+          border: VoltColors.coral28,
+        ),
+    };
+
+String purifierModeLabel(String mode, {int fanLevel = 1}) => switch (mode) {
+      'manual' => 'Manuel · Vitesse $fanLevel',
+      'sleep' => 'Nuit',
+      _ => 'Auto',
     };
 
 String shutterDirectionLabel(ShutterDirection dir) => switch (dir) {
@@ -143,6 +181,9 @@ class VoltPowerButton extends StatefulWidget {
     required this.onTap,
     this.size = 46,
     this.iconSize = 22,
+    this.activeColor = VoltColors.accentAmber,
+    this.activeBorder = VoltColors.amber65,
+    this.activeShadowColor = VoltColors.amber35,
     this.inactiveFill = VoltColors.surfaceElevated,
     this.inactiveBorder = VoltColors.borderStrong,
     this.inactiveIconColor = VoltColors.textPrimary,
@@ -153,6 +194,9 @@ class VoltPowerButton extends StatefulWidget {
   final VoidCallback onTap;
   final double size;
   final double iconSize;
+  final Color activeColor;
+  final Color activeBorder;
+  final Color activeShadowColor;
   final Color inactiveFill;
   final Color inactiveBorder;
   final Color inactiveIconColor;
@@ -163,13 +207,6 @@ class VoltPowerButton extends StatefulWidget {
 
 class _VoltPowerButtonState extends State<VoltPowerButton> {
   bool _hovered = false;
-
-  static const _activeShadow = [
-    BoxShadow(
-      color: VoltColors.amber35,
-      blurRadius: 12,
-    ),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -191,20 +228,27 @@ class _VoltPowerButtonState extends State<VoltPowerButton> {
             height: widget.size,
             decoration: BoxDecoration(
               color: on
-                  ? VoltColors.accentAmber
+                  ? widget.activeColor
                   : (_hovered
                       ? VoltColors.surfaceCardHover
                       : widget.inactiveFill),
               shape: BoxShape.circle,
               border: Border.all(
                 color: on
-                    ? VoltColors.amber65
+                    ? widget.activeBorder
                     : (_hovered
                         ? VoltColors.textSecondary
                         : widget.inactiveBorder),
                 width: 1.2,
               ),
-              boxShadow: on ? _activeShadow : null,
+              boxShadow: on
+                  ? [
+                      BoxShadow(
+                        color: widget.activeShadowColor,
+                        blurRadius: 12,
+                      ),
+                    ]
+                  : null,
             ),
             child: Material(
               color: Colors.transparent,
@@ -318,10 +362,12 @@ class ConnectionBadge extends StatelessWidget {
     super.key,
     required this.state,
     this.latencyMs,
+    this.cloudLabel = 'Cloud',
   });
 
   final ConnectionState state;
   final int? latencyMs;
+  final String cloudLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -333,19 +379,19 @@ class ConnectionBadge extends StatelessWidget {
           VoltColors.emerald28,
         ),
       ConnectionState.cloud => (
-          latencyMs != null ? 'Cloud ${latencyMs}ms' : 'Cloud',
+          latencyMs != null ? '$cloudLabel ${latencyMs}ms' : cloudLabel,
           VoltColors.accentCyan,
           VoltColors.cyan14,
           VoltColors.cyan28,
         ),
       ConnectionState.connecting => (
-          'Connexion…',
+          cloudLabel == 'Cloud' ? 'Connexion…' : '$cloudLabel …',
           VoltColors.accentAmber,
           VoltColors.amber14,
           VoltColors.amber28,
         ),
       ConnectionState.offline => (
-          'Hors ligne',
+          cloudLabel == 'Cloud' ? 'Hors ligne' : '$cloudLabel hors ligne',
           VoltColors.textSecondary,
           VoltColors.surfaceElevated,
           VoltColors.border,
@@ -580,4 +626,73 @@ class _ShutterWindowPainter extends CustomPainter {
   @override
   bool shouldRepaint(_ShutterWindowPainter oldDelegate) =>
       oldDelegate.openRatio != openRatio;
+}
+
+class AirQualityGauge extends StatelessWidget {
+  const AirQualityGauge({
+    super.key,
+    required this.airQuality,
+    this.height = 8,
+  });
+
+  final int airQuality;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final target = ((airQuality.clamp(1, 4) - 1) / 3.0);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: target),
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      builder: (_, ratio, __) => SizedBox(
+        height: height,
+        width: double.infinity,
+        child: RepaintBoundary(
+          child: CustomPaint(painter: _AirQualityGaugePainter(ratio)),
+        ),
+      ),
+    );
+  }
+}
+
+class _AirQualityGaugePainter extends CustomPainter {
+  _AirQualityGaugePainter(this.fraction);
+  final double fraction;
+
+  static const _gradient = LinearGradient(
+    colors: [
+      VoltColors.accentEmerald,
+      VoltColors.accentCyan,
+      VoltColors.accentAmber,
+      VoltColors.accentCoral,
+    ],
+  );
+  static final _outerDotPaint = Paint()..color = VoltColors.textPrimary;
+  static final _innerDotPaint = Paint()..color = VoltColors.background;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = size.height / 2;
+    final barRect = Offset.zero & size;
+    final barPaint = Paint()
+      ..shader = _gradient.createShader(barRect)
+      ..colorFilter = const ColorFilter.mode(
+        Color(0xB3FFFFFF),
+        BlendMode.modulate,
+      );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(barRect, Radius.circular(r)),
+      barPaint,
+    );
+    final cx = (size.width * fraction.clamp(0.0, 1.0))
+        .clamp(r, (size.width - r).clamp(r, size.width));
+    final center = Offset(cx, r);
+    canvas.drawCircle(center, size.height * 0.72, _outerDotPaint);
+    canvas.drawCircle(center, size.height * 0.38, _innerDotPaint);
+  }
+
+  @override
+  bool shouldRepaint(_AirQualityGaugePainter oldDelegate) =>
+      oldDelegate.fraction != fraction;
 }

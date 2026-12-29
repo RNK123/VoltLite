@@ -337,6 +337,51 @@ class _InspectorTechCardState extends State<_InspectorTechCard> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.config.isVeSync) {
+      final model = widget.config.vesyncDeviceType.isNotEmpty
+          ? widget.config.vesyncDeviceType
+          : (widget.config.vesyncConfigModule.isNotEmpty
+              ? widget.config.vesyncConfigModule
+              : 'VeSync');
+      final cid = widget.config.vesyncCid.isNotEmpty
+          ? widget.config.vesyncCid
+          : widget.config.deviceId;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _InspectorSectionTitle('DIAGNOSTIC VESYNC'),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: VoltColors.surfaceMuted,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: VoltColors.borderSubtle),
+            ),
+            child: Column(
+              children: [
+                _TechRow(label: 'Modèle', value: model),
+                const Divider(height: 14, color: VoltColors.borderSubtle),
+                _TechRow(
+                  label: 'Région',
+                  value: widget.config.vesyncRegion.isNotEmpty
+                      ? widget.config.vesyncRegion
+                      : 'EU',
+                ),
+                const Divider(height: 14, color: VoltColors.borderSubtle),
+                _TechRow(
+                  label: 'CID',
+                  value: cid.isEmpty ? '—' : cid,
+                  copied: _copiedKey == 'cid',
+                  onCopy: cid.isEmpty ? null : () => _copy('cid', cid),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     final ip = widget.config.ip;
     final devId = widget.config.deviceId;
 

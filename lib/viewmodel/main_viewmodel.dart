@@ -12,6 +12,8 @@ import '../protocol/phone_sync_server.dart';
 import '../protocol/smart_life_importer.dart';
 import '../protocol/tuya_cloud_importer.dart';
 import '../protocol/tuya_local_client.dart';
+import '../protocol/vesync_client.dart';
+import '../protocol/vesync_purifier_controller.dart';
 import '../update/app_update_manager.dart';
 import '../util/diagnostic_log.dart';
 import 'device_import_helpers.dart' as import_helpers;
@@ -19,9 +21,14 @@ import 'lan_ip_resolver.dart';
 import 'phone_sync_controller.dart';
 
 class MainViewModel extends ChangeNotifier {
-  MainViewModel(this.platform, {bool autoCheckUpdate = true})
-      : _repository = DeviceRepository(platform.store),
-        _updateManager = AppUpdateManager(platform: platform) {
+  MainViewModel(
+    this.platform, {
+    bool autoCheckUpdate = true,
+    VeSyncClient? vesyncClient,
+  })  : _repository = DeviceRepository(platform.store),
+        _updateManager = AppUpdateManager(platform: platform),
+        _vesyncClient = vesyncClient ?? VeSyncClient(),
+        _ownsVeSyncClient = vesyncClient == null {
     _phoneSync = PhoneSyncController(
       acquireMulticastLock: platform.acquireMulticastLock,
     );
@@ -46,6 +53,8 @@ class MainViewModel extends ChangeNotifier {
   final VoltPlatform platform;
   final DeviceRepository _repository;
   final AppUpdateManager _updateManager;
+  final VeSyncClient _vesyncClient;
+  final bool _ownsVeSyncClient;
   late final PhoneSyncController _phoneSync;
   late final LanIpResolver _lanResolver;
 
@@ -54,6 +63,7 @@ class MainViewModel extends ChangeNotifier {
   String? _selectedRoom;
   bool _localOnlyMode = true;
   SmartLifeTokenInfo? _smartLifeToken;
+  VeSyncTokenInfo? _vesyncToken;
   bool _isForeground = true;
   bool _disposed = false;
 
@@ -75,6 +85,8 @@ class MainViewModel extends ChangeNotifier {
   bool get localOnlyMode => _localOnlyMode;
   SmartLifeTokenInfo? get smartLifeToken => _smartLifeToken;
   bool get hasCloudToken => _smartLifeToken != null;
+  VeSyncTokenInfo? get vesyncToken => _vesyncToken;
+  bool get hasVeSyncToken => _vesyncToken?.isValid ?? false;
   String get appVersion => platform.appVersion;
 
   ValueListenable<UpdateState> get updateState => _updateManager.state;
@@ -98,12 +110,15 @@ class MainViewModel extends ChangeNotifier {
   void _loadInitialState({required bool autoCheckUpdate}) {
     _localOnlyMode = _repository.loadLocalOnlyMode();
     _smartLifeToken = _repository.loadSmartLifeToken();
+    _vesyncToken = _repository.loadVeSyncToken();
     final loaded = _repository.loadDevices();
     _setDevices(loaded);
     for (final cfg in loaded) {
       _attachController(cfg, warmOnConnect: _isForeground);
     }
-    if (loaded.any((d) => !HybridDeviceController.isPrivateLanIp(d.ip))) {
+    if (loaded.any(
+      (d) => !d.isVeSync && !HybridDeviceController.isPrivateLanIp(d.ip),
+    )) {
       unawaited(
         _lanResolver.resolveMissingIps().catchError(
           (Object err, StackTrace st) =>
@@ -276,10 +291,102 @@ class MainViewModel extends ChangeNotifier {
   void refreshDevice(String deviceId) {
     unawaited(_controllers[deviceId]?.refresh());
     final cfg = _deviceMap[deviceId];
-    if (cfg != null && !HybridDeviceController.isPrivateLanIp(cfg.ip)) {
+    if (cfg != null &&
+        !cfg.isVeSync &&
+        !HybridDeviceController.isPrivateLanIp(cfg.ip)) {
       unawaited(_lanResolver.resolveMissingIps());
     }
   }
+
+  // VeSync / Levoit Air Purifier
+  Future<int> loginAndImportVeSync(
+    String email,
+    String password, {
+    String countryCode = 'FR',
+  }) async {
+    final token = await _vesyncClient.login(
+      email: email,
+      password: password,
+      countryCode: countryCode,
+      previous: _vesyncToken,
+    );
+    if (_disposed) return 0;
+    _vesyncToken = token;
+    _repository.saveVeSyncToken(token);
+    notifyListeners();
+    final imported = await _vesyncClient.fetchDevices(token);
+    if (_disposed) return 0;
+    _mergeAndAttachVeSyncDevices(imported);
+    return imported.length;
+  }
+
+  Future<int> syncVeSyncDevices() async {
+    final token = _vesyncToken;
+    if (token == null || !token.isValid) {
+      throw const VeSyncException('Aucun compte VeSync connecté.');
+    }
+    final imported = await _vesyncClient.fetchDevices(token);
+    if (_disposed) return 0;
+    _mergeAndAttachVeSyncDevices(imported);
+    return imported.length;
+  }
+
+  void clearVeSyncToken() {
+    if (_disposed) return;
+    _vesyncToken = null;
+    _repository.saveVeSyncToken(null);
+    notifyListeners();
+    for (final d in _devices.where((d) => d.isVeSync)) {
+      unawaited(_controllers[d.id]?.refresh());
+    }
+  }
+
+  void _mergeAndAttachVeSyncDevices(List<VeSyncImportedDevice> imported) {
+    if (imported.isEmpty || _disposed) return;
+    final batch = import_helpers.mergeVeSyncBatch(_devices, imported);
+    _setDevices(batch.devices);
+    _repository.saveDevices(batch.devices);
+    for (final cfg in batch.changed) {
+      _reattachController(cfg);
+    }
+    for (final cfg in batch.devices.where((d) => d.isVeSync)) {
+      unawaited(_controllers[cfg.id]?.refresh());
+    }
+  }
+
+  VeSyncPurifierController? _purifierController(String deviceId) {
+    final ctrl = _controllers[deviceId];
+    return ctrl is VeSyncPurifierController ? ctrl : null;
+  }
+
+  void setPurifierPower(String deviceId, bool enabled) =>
+      unawaited(_purifierController(deviceId)?.setPurifierPower(enabled));
+
+  void setPurifierMode(String deviceId, String mode) =>
+      unawaited(_purifierController(deviceId)?.setPurifierMode(mode));
+
+  void setPurifierFanLevel(String deviceId, int level) =>
+      unawaited(_purifierController(deviceId)?.setPurifierFanLevel(level));
+
+  void setPurifierDisplay(String deviceId, bool display) =>
+      unawaited(_purifierController(deviceId)?.setPurifierDisplay(display));
+
+  void setPurifierChildLock(String deviceId, bool locked) =>
+      unawaited(_purifierController(deviceId)?.setPurifierChildLock(locked));
+
+  void setPurifierAutoPreference(String deviceId, String type, int roomSize) =>
+      unawaited(
+        _purifierController(deviceId)?.setPurifierAutoPreference(type, roomSize),
+      );
+
+  void setPurifierTimer(String deviceId, int seconds) =>
+      unawaited(_purifierController(deviceId)?.setPurifierTimer(seconds));
+
+  void clearPurifierTimer(String deviceId) =>
+      unawaited(_purifierController(deviceId)?.clearPurifierTimer());
+
+  void resetPurifierFilter(String deviceId) =>
+      unawaited(_purifierController(deviceId)?.resetPurifierFilter());
 
   void addOrUpdateDevice(DeviceConfig config) {
     if (_disposed) return;
@@ -504,7 +611,10 @@ class MainViewModel extends ChangeNotifier {
   void stopLanScan() => _lanResolver.stopScan();
 
   // Phone sync
-  String exportDevicesJson() => _repository.exportDevicesJson(_devices);
+  String exportDevicesJson() => _repository.exportDevicesJson(
+        _devices,
+        vesyncToken: _vesyncToken,
+      );
 
   void startPhoneSyncServer() {
     if (_devices.isEmpty) return;
@@ -589,21 +699,35 @@ class MainViewModel extends ChangeNotifier {
   }
 
   int _importDevicesFromJsonInternal(String rawJson) {
-    final imported = PhoneSyncClient.parseExportedDevices(rawJson);
-    final batch = import_helpers.mergeExportedDevicesBatch(_devices, imported);
-    _setDevices(batch.devices);
-    _repository.saveDevices(batch.devices);
-    for (final cfg in batch.toReconnect) {
-      _reattachController(cfg);
+    final payload = PhoneSyncClient.parseExportPayload(rawJson);
+    final imported = payload.devices;
+    if (payload.vesyncToken != null && payload.vesyncToken!.isValid) {
+      _vesyncToken = payload.vesyncToken;
+      _repository.saveVeSyncToken(_vesyncToken);
+      notifyListeners();
     }
-    if (batch.devices
-        .any((d) => !HybridDeviceController.isPrivateLanIp(d.ip))) {
-      unawaited(
-        _lanResolver.resolveMissingIps().catchError(
-          (Object err, StackTrace st) =>
-              DiagnosticLog.recordError('WARN', 'lan_resolve', err, st),
-        ),
-      );
+    if (imported.isNotEmpty) {
+      final batch = import_helpers.mergeExportedDevicesBatch(_devices, imported);
+      _setDevices(batch.devices);
+      _repository.saveDevices(batch.devices);
+      for (final cfg in batch.toReconnect) {
+        _reattachController(cfg);
+      }
+      if (batch.devices.any(
+        (d) => !d.isVeSync && !HybridDeviceController.isPrivateLanIp(d.ip),
+      )) {
+        unawaited(
+          _lanResolver.resolveMissingIps().catchError(
+            (Object err, StackTrace st) =>
+                DiagnosticLog.recordError('WARN', 'lan_resolve', err, st),
+          ),
+        );
+      }
+    }
+    if (payload.vesyncToken != null) {
+      for (final d in _devices.where((d) => d.isVeSync)) {
+        unawaited(_controllers[d.id]?.refresh());
+      }
     }
     return imported.length;
   }
@@ -682,21 +806,28 @@ class MainViewModel extends ChangeNotifier {
   }
 
   void _attachController(DeviceConfig config, {bool warmOnConnect = false}) {
-    final controller = HybridDeviceController(
-      config: config,
-      tokenProvider: () => _smartLifeToken,
-      onTokenUpdated: (updated) {
-        if (_disposed) return;
-        _smartLifeToken = updated;
-        _repository.saveSmartLifeToken(updated);
-        notifyListeners();
-      },
-      onWrongIpOrKey: () {
-        if (!_disposed) unawaited(_lanResolver.healDevice(config.id));
-      },
-      localOnlyProvider: () => _localOnlyMode,
-      isForegroundProvider: () => _isForeground,
-    );
+    final DeviceController controller = config.isVeSync
+        ? VeSyncPurifierController(
+            config: config,
+            tokenProvider: () => _vesyncToken,
+            client: _vesyncClient,
+            isForegroundProvider: () => _isForeground,
+          )
+        : HybridDeviceController(
+            config: config,
+            tokenProvider: () => _smartLifeToken,
+            onTokenUpdated: (updated) {
+              if (_disposed) return;
+              _smartLifeToken = updated;
+              _repository.saveSmartLifeToken(updated);
+              notifyListeners();
+            },
+            onWrongIpOrKey: () {
+              if (!_disposed) unawaited(_lanResolver.healDevice(config.id));
+            },
+            localOnlyProvider: () => _localOnlyMode,
+            isForegroundProvider: () => _isForeground,
+          );
     _controllers[config.id] = controller;
 
     void listener() {
@@ -796,6 +927,7 @@ class MainViewModel extends ChangeNotifier {
     for (final id in _controllers.keys.toList()) {
       _detachController(id);
     }
+    if (_ownsVeSyncClient) _vesyncClient.close();
     for (final n in _deviceStateNotifiers.values) {
       n.dispose();
     }

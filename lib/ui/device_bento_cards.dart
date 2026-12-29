@@ -5,9 +5,12 @@ import '../model/device_models.dart';
 import 'theme/volt_theme.dart';
 import 'volt_components.dart';
 
+part 'air_purifier_bento_card.dart';
+
 bool isWideBentoDevice(DeviceConfig device) =>
     device.type == DeviceType.powerStrip ||
     device.type == DeviceType.rollerShutter ||
+    device.type == DeviceType.airPurifier ||
     (device.type == DeviceType.wallSwitch && device.channels.length >= 2);
 
 class DeviceBentoSlot extends StatelessWidget {
@@ -20,6 +23,9 @@ class DeviceBentoSlot extends StatelessWidget {
     required this.onToggleAllChannels,
     required this.onControlShutter,
     required this.onRequestRenameChannel,
+    this.onPurifierPower,
+    this.onPurifierMode,
+    this.onPurifierFanLevel,
   });
 
   final DeviceConfig device;
@@ -29,6 +35,9 @@ class DeviceBentoSlot extends StatelessWidget {
   final void Function(String deviceId, bool turnOn) onToggleAllChannels;
   final void Function(String deviceId, String action) onControlShutter;
   final void Function(String deviceId, ChannelConfig ch) onRequestRenameChannel;
+  final void Function(String deviceId, bool enabled)? onPurifierPower;
+  final void Function(String deviceId, String mode)? onPurifierMode;
+  final void Function(String deviceId, int level)? onPurifierFanLevel;
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +69,23 @@ class DeviceBentoSlot extends StatelessWidget {
             state: state,
             onOpen: () => onOpenDevice(device.id),
             onAction: (action) => onControlShutter(device.id, action),
+          );
+        }
+
+        if (device.type == DeviceType.airPurifier) {
+          return _AirPurifierBentoCard(
+            config: device,
+            state: state,
+            onOpen: () => onOpenDevice(device.id),
+            onPower: (on) => onPurifierPower?.call(device.id, on),
+            onMode: (mode) {
+              voltHapticSelection();
+              onPurifierMode?.call(device.id, mode);
+            },
+            onFanLevel: (level) {
+              voltHapticSelection();
+              onPurifierFanLevel?.call(device.id, level);
+            },
           );
         }
 

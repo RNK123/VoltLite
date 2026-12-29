@@ -4,7 +4,8 @@ enum DeviceType {
   smartPlug('SMART_PLUG'),
   powerStrip('POWER_STRIP'),
   wallSwitch('WALL_SWITCH'),
-  rollerShutter('ROLLER_SHUTTER');
+  rollerShutter('ROLLER_SHUTTER'),
+  airPurifier('AIR_PURIFIER');
 
   const DeviceType(this.wireName);
   final String wireName;
@@ -112,6 +113,13 @@ class DeviceConfig {
     this.voltageDp = 20,
     this.currentDp = 18,
     this.countdownDp = 9,
+    this.provider = 'tuya',
+    this.vesyncCid = '',
+    this.vesyncConfigModule = '',
+    this.vesyncDeviceType = '',
+    this.vesyncRegion = 'EU',
+    this.vesyncUuid = '',
+    this.vesyncMac = '',
   });
 
   final String id;
@@ -136,7 +144,15 @@ class DeviceConfig {
   final int voltageDp;
   final int currentDp;
   final int countdownDp;
+  final String provider;
+  final String vesyncCid;
+  final String vesyncConfigModule;
+  final String vesyncDeviceType;
+  final String vesyncRegion;
+  final String vesyncUuid;
+  final String vesyncMac;
 
+  bool get isVeSync => provider == 'vesync' || type == DeviceType.airPurifier;
   int get primaryDpId => channels.isNotEmpty ? channels.first.dpId : 1;
 
   ShutterDirection resolveShutterDirection(
@@ -184,6 +200,13 @@ class DeviceConfig {
     int? voltageDp,
     int? currentDp,
     int? countdownDp,
+    String? provider,
+    String? vesyncCid,
+    String? vesyncConfigModule,
+    String? vesyncDeviceType,
+    String? vesyncRegion,
+    String? vesyncUuid,
+    String? vesyncMac,
   }) =>
       DeviceConfig(
         id: id ?? this.id,
@@ -209,6 +232,13 @@ class DeviceConfig {
         voltageDp: voltageDp ?? this.voltageDp,
         currentDp: currentDp ?? this.currentDp,
         countdownDp: countdownDp ?? this.countdownDp,
+        provider: provider ?? this.provider,
+        vesyncCid: vesyncCid ?? this.vesyncCid,
+        vesyncConfigModule: vesyncConfigModule ?? this.vesyncConfigModule,
+        vesyncDeviceType: vesyncDeviceType ?? this.vesyncDeviceType,
+        vesyncRegion: vesyncRegion ?? this.vesyncRegion,
+        vesyncUuid: vesyncUuid ?? this.vesyncUuid,
+        vesyncMac: vesyncMac ?? this.vesyncMac,
       );
 
   Map<String, dynamic> toJson() => {
@@ -234,6 +264,15 @@ class DeviceConfig {
         'voltageDp': voltageDp,
         'currentDp': currentDp,
         'countdownDp': countdownDp,
+        if (isVeSync) ...{
+          'provider': provider,
+          'vesyncCid': vesyncCid,
+          'vesyncConfigModule': vesyncConfigModule,
+          'vesyncDeviceType': vesyncDeviceType,
+          'vesyncRegion': vesyncRegion,
+          'vesyncUuid': vesyncUuid,
+          'vesyncMac': vesyncMac,
+        },
       };
 
   factory DeviceConfig.fromJson(Map<String, dynamic> json) {
@@ -244,11 +283,13 @@ class DeviceConfig {
             .map((m) => ChannelConfig.fromJson(Map<String, dynamic>.from(m)))
             .toList()
         : const [ChannelConfig(dpId: 1, name: 'Principal')];
+    final parsedType = DeviceType.fromWire(json['type'] as String?);
+    final rawProvider = (json['provider'] as String?)?.trim() ?? '';
     return DeviceConfig(
       id: (json['id'] as String?) ?? '',
       name: (json['name'] as String?) ?? 'Appareil Tuya',
       room: (json['room'] as String?) ?? 'Maison',
-      type: DeviceType.fromWire(json['type'] as String?),
+      type: parsedType,
       ip: (json['ip'] as String?) ?? '',
       deviceId: (json['deviceId'] as String?) ?? '',
       localKey: (json['localKey'] as String?) ?? '',
@@ -269,6 +310,15 @@ class DeviceConfig {
       voltageDp: (json['voltageDp'] as num?)?.toInt() ?? 20,
       currentDp: (json['currentDp'] as num?)?.toInt() ?? 18,
       countdownDp: (json['countdownDp'] as num?)?.toInt() ?? 9,
+      provider: rawProvider.isNotEmpty
+          ? rawProvider
+          : (parsedType == DeviceType.airPurifier ? 'vesync' : 'tuya'),
+      vesyncCid: (json['vesyncCid'] as String?) ?? '',
+      vesyncConfigModule: (json['vesyncConfigModule'] as String?) ?? '',
+      vesyncDeviceType: (json['vesyncDeviceType'] as String?) ?? '',
+      vesyncRegion: (json['vesyncRegion'] as String?) ?? 'EU',
+      vesyncUuid: (json['vesyncUuid'] as String?) ?? '',
+      vesyncMac: (json['vesyncMac'] as String?) ?? '',
     );
   }
 
@@ -297,7 +347,14 @@ class DeviceConfig {
           powerDp == other.powerDp &&
           voltageDp == other.voltageDp &&
           currentDp == other.currentDp &&
-          countdownDp == other.countdownDp;
+          countdownDp == other.countdownDp &&
+          provider == other.provider &&
+          vesyncCid == other.vesyncCid &&
+          vesyncConfigModule == other.vesyncConfigModule &&
+          vesyncDeviceType == other.vesyncDeviceType &&
+          vesyncRegion == other.vesyncRegion &&
+          vesyncUuid == other.vesyncUuid &&
+          vesyncMac == other.vesyncMac;
 
   @override
   int get hashCode => Object.hash(
@@ -319,8 +376,16 @@ class DeviceConfig {
         shutterStopValue,
         shutterSupportsPosition,
         strategySynced,
-        powerDp,
-        Object.hash(voltageDp, currentDp, countdownDp),
+        Object.hash(powerDp, voltageDp, currentDp, countdownDp),
+        Object.hash(
+          provider,
+          vesyncCid,
+          vesyncConfigModule,
+          vesyncDeviceType,
+          vesyncRegion,
+          vesyncUuid,
+          vesyncMac,
+        ),
       );
 }
 
@@ -353,6 +418,199 @@ class PowerMetrics {
 }
 
 @immutable
+class AirPurifierState {
+  const AirPurifierState({
+    this.enabled = false,
+    this.filterLife = 100,
+    this.mode = 'auto',
+    this.fanLevel = 1,
+    this.airQuality = 1,
+    this.pm25 = 0,
+    this.display = true,
+    this.childLock = false,
+    this.autoPreferenceType = 'default',
+    this.autoRoomSize = 0,
+    this.timerRemainingSec = 0,
+    this.timerTotalSec = 0,
+    this.timerId = '',
+  });
+
+  final bool enabled;
+  final int filterLife;
+  final String mode;
+  final int fanLevel;
+  final int airQuality;
+  final int pm25;
+  final bool display;
+  final bool childLock;
+  final String autoPreferenceType;
+  final int autoRoomSize;
+  final int timerRemainingSec;
+  final int timerTotalSec;
+  final String timerId;
+
+  AirPurifierState copyWith({
+    bool? enabled,
+    int? filterLife,
+    String? mode,
+    int? fanLevel,
+    int? airQuality,
+    int? pm25,
+    bool? display,
+    bool? childLock,
+    String? autoPreferenceType,
+    int? autoRoomSize,
+    int? timerRemainingSec,
+    int? timerTotalSec,
+    String? timerId,
+  }) =>
+      AirPurifierState(
+        enabled: enabled ?? this.enabled,
+        filterLife: filterLife ?? this.filterLife,
+        mode: mode ?? this.mode,
+        fanLevel: fanLevel ?? this.fanLevel,
+        airQuality: airQuality ?? this.airQuality,
+        pm25: pm25 ?? this.pm25,
+        display: display ?? this.display,
+        childLock: childLock ?? this.childLock,
+        autoPreferenceType: autoPreferenceType ?? this.autoPreferenceType,
+        autoRoomSize: autoRoomSize ?? this.autoRoomSize,
+        timerRemainingSec: timerRemainingSec ?? this.timerRemainingSec,
+        timerTotalSec: timerTotalSec ?? this.timerTotalSec,
+        timerId: timerId ?? this.timerId,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AirPurifierState &&
+          enabled == other.enabled &&
+          filterLife == other.filterLife &&
+          mode == other.mode &&
+          fanLevel == other.fanLevel &&
+          airQuality == other.airQuality &&
+          pm25 == other.pm25 &&
+          display == other.display &&
+          childLock == other.childLock &&
+          autoPreferenceType == other.autoPreferenceType &&
+          autoRoomSize == other.autoRoomSize &&
+          timerRemainingSec == other.timerRemainingSec &&
+          timerTotalSec == other.timerTotalSec &&
+          timerId == other.timerId;
+
+  @override
+  int get hashCode => Object.hash(
+        enabled,
+        filterLife,
+        mode,
+        fanLevel,
+        airQuality,
+        pm25,
+        display,
+        childLock,
+        autoPreferenceType,
+        autoRoomSize,
+        timerRemainingSec,
+        timerTotalSec,
+        timerId,
+      );
+}
+
+@immutable
+class VeSyncTokenInfo {
+  const VeSyncTokenInfo({
+    this.email = '',
+    this.accountId = '',
+    this.token = '',
+    this.countryCode = 'FR',
+    this.region = 'EU',
+    this.terminalId = '',
+    this.timeZone = 'Europe/Paris',
+  });
+
+  final String email;
+  final String accountId;
+  final String token;
+  final String countryCode;
+  final String region;
+  final String terminalId;
+  final String timeZone;
+
+  bool get isValid => token.trim().isNotEmpty && accountId.trim().isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+        'email': email,
+        'accountId': accountId,
+        'token': token,
+        'countryCode': countryCode,
+        'region': region,
+        'terminalId': terminalId,
+        'timeZone': timeZone,
+      };
+
+  factory VeSyncTokenInfo.fromJson(Map<String, dynamic> json) =>
+      VeSyncTokenInfo(
+        email: (json['email'] as String?) ?? '',
+        accountId: (json['accountId'] as String?) ??
+            (json['accountID'] as String?) ??
+            '',
+        token: (json['token'] as String?) ?? '',
+        countryCode: (json['countryCode'] as String?) ?? 'FR',
+        region: (json['region'] as String?) ?? 'EU',
+        terminalId: (json['terminalId'] as String?) ?? '',
+        timeZone: (json['timeZone'] as String?) ?? 'Europe/Paris',
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VeSyncTokenInfo &&
+          email == other.email &&
+          accountId == other.accountId &&
+          token == other.token &&
+          countryCode == other.countryCode &&
+          region == other.region &&
+          terminalId == other.terminalId &&
+          timeZone == other.timeZone;
+
+  @override
+  int get hashCode => Object.hash(
+        email,
+        accountId,
+        token,
+        countryCode,
+        region,
+        terminalId,
+        timeZone,
+      );
+}
+
+@immutable
+class VeSyncImportedDevice {
+  const VeSyncImportedDevice({
+    required this.cid,
+    required this.name,
+    this.deviceType = '',
+    this.configModule = '',
+    this.region = 'EU',
+    this.uuid = '',
+    this.mac = '',
+    this.model = '',
+    this.room = 'Maison',
+  });
+
+  final String cid;
+  final String name;
+  final String deviceType;
+  final String configModule;
+  final String region;
+  final String uuid;
+  final String mac;
+  final String model;
+  final String room;
+}
+
+@immutable
 class DeviceRuntimeState {
   const DeviceRuntimeState({
     this.connectionState = ConnectionState.offline,
@@ -364,6 +622,7 @@ class DeviceRuntimeState {
     this.power = const PowerMetrics(),
     this.shutterPosition = 0,
     this.shutterMoving = ShutterDirection.idle,
+    this.purifier = const AirPurifierState(),
   });
 
   final ConnectionState connectionState;
@@ -375,8 +634,9 @@ class DeviceRuntimeState {
   final PowerMetrics power;
   final int shutterPosition;
   final ShutterDirection shutterMoving;
+  final AirPurifierState purifier;
 
-  bool get isAnyOn => channelStates.values.any((v) => v);
+  bool get isAnyOn => channelStates.values.any((v) => v) || purifier.enabled;
   int get activeCount => channelStates.values.where((v) => v).length;
   int get totalChannels => channelStates.length;
 
@@ -392,6 +652,7 @@ class DeviceRuntimeState {
     PowerMetrics? power,
     int? shutterPosition,
     ShutterDirection? shutterMoving,
+    AirPurifierState? purifier,
   }) =>
       DeviceRuntimeState(
         connectionState: connectionState ?? this.connectionState,
@@ -406,6 +667,7 @@ class DeviceRuntimeState {
         power: power ?? this.power,
         shutterPosition: shutterPosition ?? this.shutterPosition,
         shutterMoving: shutterMoving ?? this.shutterMoving,
+        purifier: purifier ?? this.purifier,
       );
 
   @override
@@ -420,7 +682,8 @@ class DeviceRuntimeState {
           mapEquals(countdownSeconds, other.countdownSeconds) &&
           power == other.power &&
           shutterPosition == other.shutterPosition &&
-          shutterMoving == other.shutterMoving;
+          shutterMoving == other.shutterMoving &&
+          purifier == other.purifier;
 
   @override
   int get hashCode => Object.hash(
@@ -439,6 +702,7 @@ class DeviceRuntimeState {
         power,
         shutterPosition,
         shutterMoving,
+        purifier,
       );
 }
 

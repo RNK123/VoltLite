@@ -9,6 +9,7 @@ import '../theme/volt_theme.dart';
 import '../volt_components.dart';
 
 part 'desktop_inspector_controls.dart';
+part 'desktop_inspector_purifier.dart';
 
 class DesktopInspectorPanel extends StatelessWidget {
   const DesktopInspectorPanel({
@@ -45,18 +46,21 @@ class DesktopInspectorPanel extends StatelessWidget {
         valueListenable: viewModel.deviceStateNotifier(deviceId),
         builder: (context, state, _) {
           final isShutter = config.type == DeviceType.rollerShutter;
+          final isPurifier = config.type == DeviceType.airPurifier;
           final isMulti = config.type == DeviceType.powerStrip ||
               (config.type == DeviceType.wallSwitch &&
                   config.channels.length >= 2);
+          final isCyanAccent = isShutter || isPurifier;
           final isActive = isShutter
               ? (state.shutterMoving != ShutterDirection.idle ||
                   state.shutterPosition > 0)
               : state.isAnyOn;
           final accentColor =
-              isShutter ? VoltColors.accentCyan : VoltColors.accentAmber;
-          final accentBg = isShutter ? VoltColors.cyan14 : VoltColors.amber14;
+              isCyanAccent ? VoltColors.accentCyan : VoltColors.accentAmber;
+          final accentBg =
+              isCyanAccent ? VoltColors.cyan14 : VoltColors.amber14;
           final accentBorder =
-              isShutter ? VoltColors.cyan40 : VoltColors.amber35;
+              isCyanAccent ? VoltColors.cyan40 : VoltColors.amber35;
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -120,6 +124,7 @@ class DesktopInspectorPanel extends StatelessWidget {
                         ConnectionBadge(
                           state: state.connectionState,
                           latencyMs: state.latencyMs,
+                          cloudLabel: config.isVeSync ? 'VeSync' : 'Cloud',
                         ),
                         const Spacer(),
                         _InspectorIconBtn(
@@ -198,6 +203,33 @@ class DesktopInspectorPanel extends StatelessWidget {
                             viewModel.controlShutter(deviceId, act),
                         onSetPosition: (pct) =>
                             viewModel.setShutterPosition(deviceId, pct),
+                      )
+                    else if (isPurifier)
+                      _InspectorPurifierBody(
+                        config: config,
+                        state: state,
+                        onPower: (on) =>
+                            viewModel.setPurifierPower(deviceId, on),
+                        onMode: (mode) =>
+                            viewModel.setPurifierMode(deviceId, mode),
+                        onFanLevel: (lvl) =>
+                            viewModel.setPurifierFanLevel(deviceId, lvl),
+                        onDisplay: (on) =>
+                            viewModel.setPurifierDisplay(deviceId, on),
+                        onChildLock: (locked) =>
+                            viewModel.setPurifierChildLock(deviceId, locked),
+                        onAutoPreference: (type, roomSize) =>
+                            viewModel.setPurifierAutoPreference(
+                          deviceId,
+                          type,
+                          roomSize,
+                        ),
+                        onTimer: (sec) =>
+                            viewModel.setPurifierTimer(deviceId, sec),
+                        onClearTimer: () =>
+                            viewModel.clearPurifierTimer(deviceId),
+                        onResetFilter: () =>
+                            viewModel.resetPurifierFilter(deviceId),
                       )
                     else if (isMulti)
                       _InspectorMultiChannelBody(
@@ -284,6 +316,11 @@ class _InspectorPowerCard extends StatelessWidget {
     required this.tooltip,
     required this.onToggle,
     this.headlineSize = 22,
+    this.accentColor = VoltColors.accentAmber,
+    this.accentBorder = VoltColors.amber35,
+    this.accentGlow = VoltColors.amber08,
+    this.powerBorder = VoltColors.amber65,
+    this.powerShadow = VoltColors.amber35,
   });
 
   final bool isOn;
@@ -292,6 +329,11 @@ class _InspectorPowerCard extends StatelessWidget {
   final String tooltip;
   final VoidCallback onToggle;
   final double headlineSize;
+  final Color accentColor;
+  final Color accentBorder;
+  final Color accentGlow;
+  final Color powerBorder;
+  final Color powerShadow;
 
   @override
   Widget build(BuildContext context) {
@@ -302,14 +344,14 @@ class _InspectorPowerCard extends StatelessWidget {
         color: isOn ? VoltColors.surfaceElevated : VoltColors.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isOn ? VoltColors.amber35 : VoltColors.border,
+          color: isOn ? accentBorder : VoltColors.border,
         ),
         boxShadow: isOn
-            ? const [
+            ? [
                 BoxShadow(
-                  color: VoltColors.amber08,
+                  color: accentGlow,
                   blurRadius: 16,
-                  offset: Offset(0, 4),
+                  offset: const Offset(0, 4),
                 ),
               ]
             : null,
@@ -323,8 +365,7 @@ class _InspectorPowerCard extends StatelessWidget {
                 Text(
                   eyebrow,
                   style: TextStyle(
-                    color:
-                        isOn ? VoltColors.accentAmber : VoltColors.textSecondary,
+                    color: isOn ? accentColor : VoltColors.textSecondary,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.8,
@@ -349,6 +390,9 @@ class _InspectorPowerCard extends StatelessWidget {
             iconSize: 22,
             isOn: isOn,
             tooltip: tooltip,
+            activeColor: accentColor,
+            activeBorder: powerBorder,
+            activeShadowColor: powerShadow,
             onTap: onToggle,
           ),
         ],
