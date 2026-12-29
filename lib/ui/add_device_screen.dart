@@ -73,6 +73,8 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
   TuyaProtocolVersion _version = TuyaProtocolVersion.v33;
   bool _shutterSupportsPosition = true;
   bool _shutterUseOnOff = false;
+  int _activeTabIndex = 0;
+  bool _openedImportFromPair = false;
   late List<ChannelConfig> _channels;
   String? _formError;
 
@@ -106,8 +108,17 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
   }
 
   void _onTabChanged() {
-    if (_existing != null) return;
-    if (_tabController.index == 2) {
+    if (_existing != null || _tabController.indexIsChanging) return;
+    final nextIndex = _tabController.index;
+    if ((_activeTabIndex != nextIndex ||
+            (nextIndex != 1 && _openedImportFromPair)) &&
+        mounted) {
+      setState(() {
+        _activeTabIndex = nextIndex;
+        if (nextIndex != 1) _openedImportFromPair = false;
+      });
+    }
+    if (nextIndex == 2) {
       widget.viewModel.startLanScan();
     } else {
       widget.viewModel.stopLanScan();
@@ -133,9 +144,8 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
       _devIdCtrl.text = d.gwId;
       _version = TuyaProtocolVersion.fromCode(d.version);
       if (_nameCtrl.text.trim().isEmpty) {
-        final tail = d.gwId.length >= 4
-            ? d.gwId.substring(d.gwId.length - 4)
-            : d.gwId;
+        final tail =
+            d.gwId.length >= 4 ? d.gwId.substring(d.gwId.length - 4) : d.gwId;
         _nameCtrl.text = 'Appareil $tail';
       }
     });
@@ -284,12 +294,22 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                   children: [
                     AddDevicePairTab(
                       viewModel: widget.viewModel,
-                      onNeedSmartLifeLogin: () => _tabController.animateTo(1),
+                      onNeedSmartLifeLogin: () {
+                        setState(() => _openedImportFromPair = true);
+                        _tabController.animateTo(1);
+                      },
                       onDone: widget.onBack,
                     ),
                     AddDeviceImportTab(
                       viewModel: widget.viewModel,
                       onDone: widget.onBack,
+                      isActive: _activeTabIndex == 1,
+                      openedFromPairTab: _openedImportFromPair,
+                      onConnectedForPairing: () {
+                        if (!mounted) return;
+                        setState(() => _openedImportFromPair = false);
+                        _tabController.animateTo(0);
+                      },
                     ),
                     _buildLanScanTab(),
                     _buildManualForm(),

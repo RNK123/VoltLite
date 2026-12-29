@@ -118,6 +118,7 @@ class AndroidVoltPlatform extends VoltPlatform {
   ) async {
     try {
       final png = await VoltPlatform.renderQrPngBytes(content);
+      if (png == null || png.isEmpty) return false;
       return await _channel.invokeMethod<bool>(
             'saveQrPngAndOpenCompanionApp',
             {'pngBytes': png, 'packageName': app.packageName},

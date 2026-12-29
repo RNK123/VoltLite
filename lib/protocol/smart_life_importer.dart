@@ -117,8 +117,26 @@ class DeviceLocalStrategy {
   final bool shutterSupportsPosition;
 }
 
+enum QrPollStatus { pending, authorized, expired, failed }
+
+@immutable
+class QrLoginPollResult {
+  const QrLoginPollResult({
+    required this.status,
+    this.tokenInfo,
+    this.errorCode = '',
+    this.errorMessage,
+  });
+  final QrPollStatus status;
+  final SmartLifeTokenInfo? tokenInfo;
+  final String errorCode;
+  final String? errorMessage;
+}
+
 class SmartLifeImporter {
   SmartLifeImporter._();
+
+  static String sanitizeUserCode(String raw) => raw.replaceAll(RegExp(r'\s+'), '');
 
   static const String loginHost = 'https://apigw.iotbing.com';
   static const String clientId = 'HA_3y9q4ak7g4ephrvke';
@@ -143,14 +161,18 @@ class SmartLifeImporter {
   static final Map<String, Future<SmartLifeTokenInfo>> _inFlightRefreshes = {};
 
   static Future<String> requestQrToken(String userCode) async {
-    final encodedCode = Uri.encodeQueryComponent(userCode.trim());
+    final clean = sanitizeUserCode(userCode);
+    if (clean.isEmpty) {
+      throw TuyaApiException('Veuillez saisir votre Code utilisateur.');
+    }
+    final encodedCode = Uri.encodeQueryComponent(clean);
     final url =
         '$loginHost/v1.0/m/life/home-assistant/qrcode/tokens?clientid=$clientId&usercode=$encodedCode&schema=$schema';
     final rawBody = await TuyaTransport.executeHttpRequest(
       method: 'POST',
       urlStr: url,
       headers: const {},
-      body: '',
+      body: null,
       timeoutMs: _httpTimeoutMs,
     );
     final root = TuyaJsonCodec.requireApiSuccess(
@@ -165,12 +187,13 @@ class SmartLifeImporter {
     return qr;
   }
 
-  static Future<SmartLifeTokenInfo?> pollLoginResult(
+  static Future<QrLoginPollResult> pollLoginStatus(
     String qrcode,
     String userCode,
   ) async {
+    final clean = sanitizeUserCode(userCode);
     final encodedQr = Uri.encodeComponent(qrcode);
-    final encodedCode = Uri.encodeQueryComponent(userCode.trim());
+    final encodedCode = Uri.encodeQueryComponent(clean);
     final url =
         '$loginHost/v1.0/m/life/home-assistant/qrcode/tokens/$encodedQr?clientid=$clientId&usercode=$encodedCode';
     final rawBody = await TuyaTransport.executeHttpRequest(
@@ -179,29 +202,94 @@ class SmartLifeImporter {
       headers: const {},
       timeoutMs: _httpTimeoutMs,
     );
-    final decoded = jsonDecode(rawBody);
-    if (decoded is! Map || decoded['success'] != true) return null;
-    final result = decoded['result'];
-    if (result is! Map) return null;
+    final trimmed = rawBody.trim();
+    if (trimmed.isEmpty) {
+      throw TuyaApiException('Réponse invalide du serveur Smart Life.');
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } catch (_) {
+      throw TuyaApiException('Réponse invalide du serveur Smart Life.');
+    }
+    if (decoded is! Map) {
+      return const QrLoginPollResult(status: QrPollStatus.pending);
+    }
+    final map = Map<String, dynamic>.from(decoded);
+    if (map['success'] != true) {
+      final code = map['code']?.toString().trim() ?? '';
+      final msg = map['msg']?.toString().trim() ?? '';
+      final upper = code.toUpperCase();
+      final lower = msg.toLowerCase();
+      if (upper.contains('EXPIRE') ||
+          upper == 'QR_CODE_INVALID' ||
+          upper == 'QRCODE_INVALID' ||
+          (lower.contains('qr') && lower.contains('expir'))) {
+        return QrLoginPollResult(
+          status: QrPollStatus.expired,
+          errorCode: code,
+          errorMessage: TuyaJsonCodec.translateApiError(
+            code: code,
+            rawMessage: msg,
+            fallback: 'Le QR Code a expiré. Générez-en un nouveau.',
+          ),
+        );
+      }
+      if (upper == 'USERCODE_INCORRECT' ||
+          lower.contains('user code incorrect')) {
+        return QrLoginPollResult(
+          status: QrPollStatus.failed,
+          errorCode: code,
+          errorMessage: TuyaJsonCodec.translateApiError(
+            code: code,
+            rawMessage: msg,
+            fallback: 'Code utilisateur invalide.',
+          ),
+        );
+      }
+      return const QrLoginPollResult(status: QrPollStatus.pending);
+    }
+    final result = map['result'];
+    if (result is! Map) {
+      return const QrLoginPollResult(status: QrPollStatus.pending);
+    }
     final accessToken = result['access_token']?.toString();
     final refreshToken = result['refresh_token']?.toString();
     if (accessToken == null ||
         accessToken.isEmpty ||
         refreshToken == null ||
         refreshToken.isEmpty) {
-      return null;
+      return const QrLoginPollResult(status: QrPollStatus.pending);
     }
-    final nowMs = (decoded['t'] as num?)?.toInt() ??
-        DateTime.now().millisecondsSinceEpoch;
+    var endpoint = result['endpoint']?.toString().trim() ?? '';
+    if (endpoint.isEmpty) endpoint = loginHost;
+    if (!endpoint.startsWith('http://') && !endpoint.startsWith('https://')) {
+      endpoint = 'https://$endpoint';
+    }
+    var nowMs =
+        (map['t'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
+    if (nowMs < 100000000000) nowMs *= 1000;
     final expireSec =
         (result['expire_time'] as num?)?.toInt() ?? _defaultTokenTtlSec;
-    return SmartLifeTokenInfo(
-      endpoint: result['endpoint']?.toString() ?? loginHost,
+    final tokenInfo = SmartLifeTokenInfo(
+      endpoint: endpoint,
       uid: result['uid']?.toString() ?? '',
       accessToken: accessToken,
       refreshToken: refreshToken,
       expireTimeMs: nowMs + expireSec * 1000,
     );
+    return QrLoginPollResult(
+      status: QrPollStatus.authorized,
+      tokenInfo: tokenInfo,
+    );
+  }
+
+  static Future<SmartLifeTokenInfo?> pollLoginResult(
+    String qrcode,
+    String userCode,
+  ) async {
+    final res = await pollLoginStatus(qrcode, userCode);
+    return res.tokenInfo;
   }
 
   static Future<SmartLifeTokenInfo> refreshTokenIfNeeded(
@@ -214,7 +302,12 @@ class SmartLifeImporter {
     }
     final key = tokenInfo.refreshToken;
     final existing = _inFlightRefreshes[key];
-    if (existing != null) return existing;
+    if (existing != null) {
+      return existing.then((updated) {
+        onTokenUpdated(updated);
+        return updated;
+      });
+    }
 
     final future = _performTokenRefresh(tokenInfo, onTokenUpdated);
     _inFlightRefreshes[key] = future;
@@ -340,9 +433,14 @@ class SmartLifeImporter {
         lastError = e;
       }
     }
-    throw StateError(
-      lastError?.toString() ??
-          'Impossible de créer un jeton d\'appairage Smart Life.',
+    if (lastError is TuyaApiException) {
+      final msg = lastError.message.toLowerCase();
+      if (msg.contains('expir') || msg.contains('token')) {
+        throw lastError;
+      }
+    }
+    throw TuyaApiException(
+      'La création automatique du jeton d\'appairage a échoué. Reconnectez votre compte Smart Life ou utilisez un jeton d\'appairage manuel.',
     );
   }
 
@@ -437,7 +535,9 @@ class SmartLifeImporter {
     if (fresh.isNotEmpty) return fresh;
 
     try {
-      final all = await fetchAllDevices(tokenInfo);
+      final all = homeId > 0
+          ? await fetchDevicesForHome(tokenInfo, homeId)
+          : await fetchAllDevices(tokenInfo);
       final diff =
           all.where((d) => !existingDeviceIds.contains(d.id)).toList();
       if (diff.isNotEmpty) return diff;
@@ -446,6 +546,32 @@ class SmartLifeImporter {
     return tokenEndpointDevices
         .where((d) => !existingDeviceIds.contains(d.id))
         .toList();
+  }
+
+  static Future<List<SmartLifeImportedDevice>> fetchDevicesForHome(
+    SmartLifeTokenInfo tokenInfo,
+    int homeId, {
+    String homeName = 'Maison',
+  }) async {
+    final devResp = await _customerRequest(
+      tokenInfo: tokenInfo,
+      method: 'GET',
+      path: '/v1.0/m/life/ha/home/devices',
+      paramsJson: jsonEncode({'homeId': '$homeId'}),
+    );
+    final devList = devResp['result'];
+    if (devList is! List) return const [];
+    final imported = <SmartLifeImportedDevice>[];
+    for (final item in devList) {
+      if (item is Map) {
+        final parsed = _parseImportedDevice(
+          Map<String, dynamic>.from(item),
+          homeName,
+        );
+        if (parsed != null) imported.add(parsed);
+      }
+    }
+    return imported;
   }
 
   static Future<List<SmartLifeImportedDevice>> fetchAllDevices(

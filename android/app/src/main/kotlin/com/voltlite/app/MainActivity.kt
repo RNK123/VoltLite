@@ -123,15 +123,15 @@ class MainActivity : FlutterActivity() {
             "saveQrPngAndOpenCompanionApp" -> {
                 val pngBytes = call.argument<ByteArray>("pngBytes")
                 val pkg = call.argument<String>("packageName") ?: PKG_SMART_LIFE
-                if (pngBytes != null) {
+                if (pngBytes != null && pngBytes.isNotEmpty()) {
                     ioExecutor.execute {
-                        savePngToGallery(pngBytes)
+                        val saved = savePngToGallery(pngBytes)
                         runOnUiThread {
-                            result.success(openPackage(pkg))
+                            result.success(saved && openPackage(pkg))
                         }
                     }
                 } else {
-                    result.success(openPackage(pkg))
+                    result.success(false)
                 }
             }
             "openUrl" -> {
@@ -177,19 +177,42 @@ class MainActivity : FlutterActivity() {
         true
     }.getOrDefault(false)
 
-    private fun savePngToGallery(pngBytes: ByteArray) {
-        runCatching {
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "voltlite_qr_${System.currentTimeMillis()}.png")
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/VoltLite")
+    private fun savePngToGallery(pngBytes: ByteArray): Boolean {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "voltlite_qr_${System.currentTimeMillis()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/VoltLite")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val resolver = applicationContext.contentResolver
+        var uri: Uri? = null
+        return try {
+            uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return false
+            resolver.openOutputStream(uri)?.use { out ->
+                out.write(pngBytes)
+                out.flush()
+            } ?: run {
+                runCatching { resolver.delete(uri, null, null) }
+                return false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val updateValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                if (resolver.update(uri, updateValues, null, null) <= 0) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    return false
                 }
             }
-            val resolver = applicationContext.contentResolver
-            resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)?.let { uri ->
-                resolver.openOutputStream(uri)?.use { out -> out.write(pngBytes) }
+            true
+        } catch (_: Exception) {
+            if (uri != null) {
+                runCatching { resolver.delete(uri, null, null) }
             }
+            false
         }
     }
 

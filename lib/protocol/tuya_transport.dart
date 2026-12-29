@@ -447,16 +447,27 @@ class TuyaTransport {
         .timeout(remaining());
     headers.forEach((k, v) => req.headers.set(k, v));
     if (body != null) {
+      final bodyBytes = utf8.encode(body);
       req.headers.set(
         HttpHeaders.contentTypeHeader,
         'application/json; charset=utf-8',
       );
-      req.add(utf8.encode(body));
+      req.contentLength = bodyBytes.length;
+      if (bodyBytes.isNotEmpty) {
+        req.add(bodyBytes);
+      }
     }
     final resp = await req.close().timeout(remaining());
-    return await resp
+    final text = await resp
         .transform(utf8.decoder)
         .join()
         .timeout(remaining());
+    if (resp.statusCode >= 400 && !text.trimLeft().startsWith('{')) {
+      throw HttpException(
+        'Le serveur a répondu avec le code HTTP ${resp.statusCode}.',
+        uri: uri,
+      );
+    }
+    return text;
   }
 }

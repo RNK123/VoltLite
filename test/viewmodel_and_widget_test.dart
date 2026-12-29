@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voltlite/model/device_models.dart';
 import 'package:voltlite/platform/volt_platform.dart';
+import 'package:voltlite/protocol/smart_life_importer.dart';
 import 'package:voltlite/protocol/tuya_transport.dart';
+import 'package:voltlite/ui/add_device_import_tab.dart';
+import 'package:voltlite/ui/add_device_pair_tab.dart';
 import 'package:voltlite/ui/home_screen.dart';
 import 'package:voltlite/ui/theme/volt_theme.dart';
 import 'package:voltlite/viewmodel/main_viewmodel.dart';
@@ -47,6 +50,64 @@ class _FakeVoltPlatform extends VoltPlatform {
 
 void main() {
   group('MainViewModel', () {
+    test('saveSmartLifeToken updates the connected account state', () {
+      final platform = _FakeVoltPlatform();
+      final vm = MainViewModel(platform, autoCheckUpdate: false);
+      addTearDown(vm.dispose);
+      const token = SmartLifeTokenInfo(
+        endpoint: 'https://example.test',
+        uid: 'user-1',
+        accessToken: 'access',
+        refreshToken: 'refresh',
+        expireTimeMs: 123456,
+      );
+
+      vm.saveSmartLifeToken(token);
+
+      expect(vm.smartLifeToken, token);
+    });
+
+    test('importPairedSmartLifeDevice applies LAN IP and protocol overrides',
+        () async {
+      final platform = _FakeVoltPlatform();
+      final vm = MainViewModel(platform, autoCheckUpdate: false);
+      addTearDown(vm.dispose);
+      const token = SmartLifeTokenInfo(
+        endpoint: 'https://example.test',
+        uid: 'user-2',
+        accessToken: 'access',
+        refreshToken: 'refresh',
+        expireTimeMs: 123456,
+      );
+      const imported = SmartLifeImportedDevice(
+        id: 'paired-device',
+        name: 'Imported',
+        localKey: '0123456789abcdef',
+        category: 'cz',
+        roomName: 'Maison',
+        channels: [ChannelConfig(dpId: 1, name: 'Principal')],
+        lanIp: '192.168.1.20',
+      );
+
+      await vm.importPairedSmartLifeDevice(
+        tokenInfo: token,
+        imported: imported,
+        customName: 'Lampe appairée',
+        customRoom: 'Bureau',
+        customType: DeviceType.smartPlug,
+        customChannels: const [ChannelConfig(dpId: 1, name: 'Prise')],
+        lanIpOverride: '192.168.1.42',
+        protocolVersionOverride: TuyaProtocolVersion.v34,
+      );
+
+      final saved = vm.findDevice('paired-device')!;
+      expect(vm.smartLifeToken, token);
+      expect(saved.ip, '192.168.1.42');
+      expect(saved.protocolVersion, TuyaProtocolVersion.v34);
+      expect(saved.name, 'Lampe appairée');
+      expect(saved.room, 'Bureau');
+    });
+
     test('channel toggle, toggleAll, rename, shutter, and mergeImportedDevice',
         () {
       final platform = _FakeVoltPlatform();
@@ -120,6 +181,105 @@ void main() {
 
       vm.deleteDevice('strip-1');
       expect(vm.devices.map((d) => d.id).toList(), ['shutter-1']);
+    });
+  });
+
+  group('Add-device widget tests', () {
+    testWidgets('pair tab updates Smart Life status and toggles password',
+        (tester) async {
+      final platform = _FakeVoltPlatform();
+      final vm = MainViewModel(platform, autoCheckUpdate: false);
+      addTearDown(vm.dispose);
+
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: VoltTheme.buildDarkTheme(),
+            home: Scaffold(
+              body: AddDevicePairTab(
+                viewModel: vm,
+                onNeedSmartLifeLogin: () {},
+                onDone: () {},
+              ),
+            ),
+          ),
+        );
+        // The tab checks the current SSID via Process.run on desktop.
+        await Future<void>.delayed(const Duration(milliseconds: 1600));
+      });
+      await tester.pump();
+
+      expect(
+        find.text(
+          'Connectez Smart Life (onglet Importer) pour récupérer la Local Key automatiquement, ou utilisez un jeton manuel.',
+        ),
+        findsOneWidget,
+      );
+
+      const token = SmartLifeTokenInfo(
+        endpoint: 'https://example.test',
+        uid: 'widget-user',
+        accessToken: 'access',
+        refreshToken: 'refresh',
+        expireTimeMs: 123456,
+      );
+      vm.saveSmartLifeToken(token);
+      await tester.pump();
+      expect(
+        find.text(
+          'Compte Smart Life connecté — la Local Key sera récupérée automatiquement.',
+        ),
+        findsOneWidget,
+      );
+
+      final passwordField =
+          find.widgetWithText(TextField, 'Mot de passe Wi-Fi');
+      await tester.ensureVisible(passwordField);
+      expect(
+        tester.widget<TextField>(passwordField).obscureText,
+        isTrue,
+      );
+      await tester.tap(find.byIcon(Icons.visibility_rounded));
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(passwordField).obscureText,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('import tab selects companion app and switches sub-tabs',
+        (tester) async {
+      final platform = _FakeVoltPlatform();
+      final vm = MainViewModel(platform, autoCheckUpdate: false);
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VoltTheme.buildDarkTheme(),
+          home: Scaffold(
+            body: AddDeviceImportTab(
+              viewModel: vm,
+              onDone: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Importer depuis Smart Life'), findsOneWidget);
+      final tuyaSmart = find.text('Tuya Smart');
+      await tester.ensureVisible(tuyaSmart);
+      await tester.tap(tuyaSmart);
+      await tester.pump();
+      expect(find.text('Importer depuis Tuya Smart'), findsOneWidget);
+
+      final cloudTab = find.text('Tuya IoT (API)');
+      await tester.ensureVisible(cloudTab);
+      await tester.tap(cloudTab);
+      await tester.pump();
+      expect(find.text('Importer via Tuya IoT Platform'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -198,7 +358,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('mobile home hides inline rename icon and renames on long press',
+    testWidgets(
+        'mobile home hides inline rename icon and renames on long press',
         (tester) async {
       final platform = _FakeVoltPlatform();
       final vm = MainViewModel(platform, autoCheckUpdate: false);
@@ -238,7 +399,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('narrow mobile shutter buttons stay single-line and outlets fill 2-col grid',
+    testWidgets(
+        'narrow mobile shutter buttons stay single-line and outlets fill 2-col grid',
         (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -296,22 +458,30 @@ void main() {
       expect(fermerSize.height, closeTo(stopSize.height, 1.0));
 
       // Power strip channels form a balanced 2x2 grid (rows aligned, equal tile widths).
-      final c1 = tester.getRect(find.ancestor(
-        of: find.text('Principal'),
-        matching: find.byType(InkWell),
-      ).first);
-      final c2 = tester.getRect(find.ancestor(
-        of: find.text('Canal 2'),
-        matching: find.byType(InkWell),
-      ).first);
-      final c3 = tester.getRect(find.ancestor(
-        of: find.text('Canal 3'),
-        matching: find.byType(InkWell),
-      ).first);
-      final c4 = tester.getRect(find.ancestor(
-        of: find.text('Canal 4'),
-        matching: find.byType(InkWell),
-      ).first);
+      final c1 = tester.getRect(find
+          .ancestor(
+            of: find.text('Principal'),
+            matching: find.byType(InkWell),
+          )
+          .first);
+      final c2 = tester.getRect(find
+          .ancestor(
+            of: find.text('Canal 2'),
+            matching: find.byType(InkWell),
+          )
+          .first);
+      final c3 = tester.getRect(find
+          .ancestor(
+            of: find.text('Canal 3'),
+            matching: find.byType(InkWell),
+          )
+          .first);
+      final c4 = tester.getRect(find
+          .ancestor(
+            of: find.text('Canal 4'),
+            matching: find.byType(InkWell),
+          )
+          .first);
       expect(c1.width, closeTo(c2.width, 1.0));
       expect(c3.width, closeTo(c4.width, 1.0));
       expect(c1.top, closeTo(c2.top, 1.0));
@@ -323,8 +493,10 @@ void main() {
   group('VoltTheme & Core regression tests', () {
     test('VoltTheme.buildDarkTheme sets explicit light text colors', () {
       final theme = VoltTheme.buildDarkTheme();
-      expect(theme.textTheme.bodyMedium?.color?.computeLuminance(), greaterThan(0.3));
-      expect(theme.textTheme.bodySmall?.color?.computeLuminance(), greaterThan(0.3));
+      expect(theme.textTheme.bodyMedium?.color?.computeLuminance(),
+          greaterThan(0.3));
+      expect(theme.textTheme.bodySmall?.color?.computeLuminance(),
+          greaterThan(0.3));
       expect(
         theme.dialogTheme.titleTextStyle?.color,
         VoltColors.textPrimary,
@@ -338,7 +510,8 @@ void main() {
       expect(theme.bottomSheetTheme.backgroundColor, VoltColors.surface);
     });
 
-    test('SocketFrameReader.dispose unblocks in-flight readNextFrame immediately',
+    test(
+        'SocketFrameReader.dispose unblocks in-flight readNextFrame immediately',
         () async {
       final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(server.close);

@@ -8,6 +8,7 @@ import 'package:voltlite/protocol/phone_sync_client.dart';
 import 'package:voltlite/protocol/phone_sync_server.dart';
 import 'package:voltlite/protocol/smart_life_importer.dart';
 import 'package:voltlite/protocol/tuya_cloud_importer.dart';
+import 'package:voltlite/protocol/tuya_json_codec.dart';
 import 'package:voltlite/protocol/tuya_transport.dart';
 import 'package:voltlite/protocol/tuya_wifi_provisioner.dart';
 
@@ -261,6 +262,183 @@ IP address       HW type     Flags       HW address            Mask     Device
       expect(dev.name, 'Multiprise Bureau');
       expect(dev.localKey, '0123456789abcdef');
       expect(dev.channels.length, 2);
+    });
+  });
+
+  group('TuyaJsonCodec error translation', () {
+    test('requireApiSuccess throws TuyaApiException with French messages',
+        () {
+      // Success path returns the decoded map.
+      final ok = TuyaJsonCodec.requireApiSuccess(
+        '{"success":true,"result":{"token":"abc"}}',
+        'fallback',
+      );
+      expect(ok['result'], isA<Map>());
+
+      // Empty body -> TuyaApiException carrying the fallback message.
+      expect(
+        () => TuyaJsonCodec.requireApiSuccess('   ', 'Erreur par défaut'),
+        throwsA(
+          isA<TuyaApiException>().having(
+            (e) => e.message,
+            'message',
+            'Erreur par défaut',
+          ),
+        ),
+      );
+
+      // Non JSON body -> TuyaApiException, never a raw FormatException.
+      expect(
+        () => TuyaJsonCodec.requireApiSuccess('<html>oops</html>', 'fallback'),
+        throwsA(isA<TuyaApiException>()),
+      );
+
+      // JSON that is not a map -> TuyaApiException.
+      expect(
+        () => TuyaJsonCodec.requireApiSuccess('[1,2,3]', 'fallback'),
+        throwsA(isA<TuyaApiException>()),
+      );
+
+      // success != true -> TuyaApiException with a translated French message.
+      expect(
+        () => TuyaJsonCodec.requireApiSuccess(
+          '{"success":false,"code":"USERCODE_INCORRECT","msg":"user code incorrect"}',
+          'fallback',
+        ),
+        throwsA(
+          isA<TuyaApiException>()
+              .having((e) => e.code, 'code', 'USERCODE_INCORRECT')
+              .having(
+                (e) => e.message,
+                'message',
+                contains('Code utilisateur invalide'),
+              ),
+        ),
+      );
+    });
+
+    test('TuyaApiException never exposes a "Bad state:" prefix', () {
+      final ex = TuyaApiException('Code utilisateur invalide.');
+      expect(ex.toString(), 'Code utilisateur invalide.');
+      expect(ex.toString(), isNot(contains('Bad state')));
+      expect(ex.toString(), isNot(contains('Bad state: ')));
+      // It is still a StateError so existing catch blocks keep working.
+      expect(ex, isA<StateError>());
+    });
+
+    test('translateApiError maps known codes to French guidance', () {
+      expect(
+        TuyaJsonCodec.translateApiError(
+          code: 'USERCODE_INCORRECT',
+          rawMessage: 'user code incorrect',
+          fallback: 'fallback',
+        ),
+        contains('Code utilisateur invalide'),
+      );
+      expect(
+        TuyaJsonCodec.translateApiError(
+          code: 'QRCODE_EXPIRED',
+          rawMessage: '',
+          fallback: 'fallback',
+        ),
+        contains('a expiré'),
+      );
+      expect(
+        TuyaJsonCodec.translateApiError(
+          code: '1010',
+          rawMessage: 'token invalid',
+          fallback: 'fallback',
+        ),
+        contains('Session Smart Life expirée'),
+      );
+      expect(
+        TuyaJsonCodec.translateApiError(
+          code: '1004',
+          rawMessage: 'sign invalid',
+          fallback: 'fallback',
+        ),
+        contains('Signature refusée'),
+      );
+      expect(
+        TuyaJsonCodec.translateApiError(
+          code: '1106',
+          rawMessage: 'permission deny',
+          fallback: 'fallback',
+        ),
+        contains('Accès refusé'),
+      );
+      // Unknown code with a raw message keeps the raw message.
+      expect(
+        TuyaJsonCodec.translateApiError(
+          code: 'WHATEVER',
+          rawMessage: 'raw server text',
+          fallback: 'fallback',
+        ),
+        'raw server text',
+      );
+      // Unknown code without a raw message falls back.
+      expect(
+        TuyaJsonCodec.translateApiError(
+          code: 'WHATEVER',
+          rawMessage: '',
+          fallback: 'fallback',
+        ),
+        'fallback',
+      );
+    });
+  });
+
+  group('SmartLifeImporter QR login', () {
+    test('sanitizeUserCode strips all whitespace', () {
+      expect(SmartLifeImporter.sanitizeUserCode('  a b\tc\nd  '), 'abcd');
+      expect(SmartLifeImporter.sanitizeUserCode(''), '');
+      expect(SmartLifeImporter.sanitizeUserCode('   '), '');
+      expect(SmartLifeImporter.sanitizeUserCode('abc123'), 'abc123');
+    });
+
+    test('QrLoginPollResult exposes status, token and error fields', () {
+      const pending = QrLoginPollResult(status: QrPollStatus.pending);
+      expect(pending.status, QrPollStatus.pending);
+      expect(pending.tokenInfo, isNull);
+      expect(pending.errorCode, '');
+      expect(pending.errorMessage, isNull);
+
+      const failed = QrLoginPollResult(
+        status: QrPollStatus.failed,
+        errorCode: 'USERCODE_INCORRECT',
+        errorMessage: 'Code utilisateur invalide.',
+      );
+      expect(failed.status, QrPollStatus.failed);
+      expect(failed.errorCode, 'USERCODE_INCORRECT');
+      expect(failed.errorMessage, 'Code utilisateur invalide.');
+
+      const token = SmartLifeTokenInfo(
+        endpoint: 'https://apigw.iotbing.com',
+        uid: 'u1',
+        accessToken: 'at',
+        refreshToken: 'rt',
+        expireTimeMs: 123,
+      );
+      final authorized = QrLoginPollResult(
+        status: QrPollStatus.authorized,
+        tokenInfo: token,
+      );
+      expect(authorized.status, QrPollStatus.authorized);
+      expect(authorized.tokenInfo, token);
+    });
+
+    test('requestQrToken rejects an empty user code with a French error',
+        () async {
+      await expectLater(
+        SmartLifeImporter.requestQrToken('   '),
+        throwsA(
+          isA<TuyaApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('Veuillez saisir votre Code utilisateur'),
+          ),
+        ),
+      );
     });
   });
 

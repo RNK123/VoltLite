@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -14,19 +15,24 @@ class AddDeviceImportTab extends StatefulWidget {
     super.key,
     required this.viewModel,
     required this.onDone,
+    this.isActive = true,
+    this.openedFromPairTab = false,
+    this.onConnectedForPairing,
   });
 
   final MainViewModel viewModel;
   final VoidCallback onDone;
+  final bool isActive;
+  final bool openedFromPairTab;
+  final VoidCallback? onConnectedForPairing;
 
   @override
   State<AddDeviceImportTab> createState() => _AddDeviceImportTabState();
 }
 
 class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
-  int _subTab = 0; // 0 = Smart Life QR, 1 = Tuya IoT API
+  int _subTab = 0;
 
-  // Smart Life QR state
   CompanionApp _companionApp = CompanionApp.smartLife;
   final _userCodeCtrl = TextEditingController();
   String? _qrToken;
@@ -34,9 +40,10 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
   String? _errorMsg;
   bool _loading = false;
   bool _pollInFlight = false;
+  bool _statusIsSuccess = false;
+  int _consecutiveNetworkFailures = 0;
   Timer? _pollTimer;
 
-  // Tuya IoT API state
   TuyaCloudRegion _region = TuyaCloudRegion.eu;
   final _accessIdCtrl = TextEditingController();
   final _accessSecretCtrl = TextEditingController();
@@ -53,8 +60,39 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
   }
 
   @override
-  void dispose() {
+  void didUpdateWidget(covariant AddDeviceImportTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.isActive && oldWidget.isActive) {
+      _stopPolling();
+    }
+  }
+
+  void _stopPolling() {
     _pollTimer?.cancel();
+    _pollTimer = null;
+    _pollInFlight = false;
+    _consecutiveNetworkFailures = 0;
+  }
+
+  String _cleanError(Object error) {
+    var message = error.toString();
+    const prefixes = ['Bad state: ', 'Exception: '];
+    for (final prefix in prefixes) {
+      while (message.startsWith(prefix)) {
+        message = message.substring(prefix.length);
+      }
+    }
+    return message;
+  }
+
+  bool _isTransientNetworkError(Object error) =>
+      error is SocketException ||
+      error is TimeoutException ||
+      error is HttpException;
+
+  @override
+  void dispose() {
+    _stopPolling();
     _userCodeCtrl.dispose();
     _accessIdCtrl.dispose();
     _accessSecretCtrl.dispose();
@@ -68,12 +106,12 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
       setState(() => _errorMsg = 'Veuillez saisir votre Code utilisateur.');
       return;
     }
-    _pollTimer?.cancel();
-    _pollInFlight = false;
+    _stopPolling();
     setState(() {
       _loading = true;
       _errorMsg = null;
       _statusMsg = null;
+      _statusIsSuccess = false;
       _qrToken = null;
     });
     try {
@@ -82,14 +120,15 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
       setState(() {
         _qrToken = token;
         _loading = false;
-        _statusMsg = 'En attente de validation dans ${_companionApp.displayName}…';
+        _statusMsg =
+            'En attente de validation dans ${_companionApp.displayName}…';
       });
       _startPolling(token, code);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _errorMsg = '$e';
+        _errorMsg = _cleanError(e);
       });
     }
   }
@@ -97,45 +136,141 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
   void _startPolling(String qrcode, String userCode) {
     _pollTimer?.cancel();
     _pollInFlight = false;
+    _consecutiveNetworkFailures = 0;
+    final deadline = DateTime.now().add(const Duration(seconds: 180));
     _pollTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
       if (!mounted) {
         timer.cancel();
         return;
       }
       if (_pollInFlight) return;
-      _pollInFlight = true;
-      var postLogin = false;
-      try {
-        final tokenInfo =
-            await SmartLifeImporter.pollLoginResult(qrcode, userCode);
-        if (tokenInfo == null) return;
-        timer.cancel();
+      if (DateTime.now().isAfter(deadline)) {
+        _stopPolling();
         if (!mounted) return;
-        postLogin = true;
         setState(() {
-          _statusMsg = 'Connexion réussie ! Importation de vos appareils…';
-          _loading = true;
+          _qrToken = null;
+          _errorMsg = null;
+          _statusMsg = 'Le QR Code a expiré. Générez-en un nouveau.';
+          _statusIsSuccess = false;
+          _loading = false;
         });
-        final devices = await SmartLifeImporter.fetchAllDevices(tokenInfo);
+        return;
+      }
+      _pollInFlight = true;
+      try {
+        final poll = await SmartLifeImporter.pollLoginStatus(qrcode, userCode);
         if (!mounted) return;
-        if (devices.isEmpty) {
+        _consecutiveNetworkFailures = 0;
+
+        if (poll.status == QrPollStatus.pending) {
+          return;
+        }
+
+        if (poll.status == QrPollStatus.expired) {
+          _stopPolling();
           setState(() {
+            _qrToken = null;
+            _errorMsg = null;
+            _statusMsg = 'Le QR Code a expiré. Générez-en un nouveau.';
+            _statusIsSuccess = false;
             _loading = false;
-            _errorMsg = 'Aucun appareil trouvé sur ce compte Smart Life.';
           });
           return;
         }
-        await widget.viewModel.importDevicesFromSmartLife(tokenInfo, devices);
-        if (mounted) widget.onDone();
-      } catch (e) {
-        if (postLogin) {
-          timer.cancel();
+
+        if (poll.status == QrPollStatus.failed) {
+          _stopPolling();
+          setState(() {
+            _errorMsg = poll.errorMessage ?? 'Erreur de connexion Smart Life.';
+            _loading = false;
+          });
+          return;
         }
+
+        if (poll.status == QrPollStatus.authorized && poll.tokenInfo != null) {
+          timer.cancel();
+          _pollTimer = null;
+          final tokenInfo = poll.tokenInfo!;
+          widget.viewModel.saveSmartLifeToken(tokenInfo);
+          if (!mounted) return;
+          setState(() {
+            _qrToken = null;
+            _statusMsg = 'Connexion réussie ! Importation de vos appareils…';
+            _loading = true;
+            _statusIsSuccess = false;
+          });
+          try {
+            final List<SmartLifeImportedDevice> devices;
+            try {
+              devices = await SmartLifeImporter.fetchAllDevices(tokenInfo);
+            } catch (e) {
+              if (!mounted) return;
+              setState(() {
+                _loading = false;
+                _statusIsSuccess = false;
+                _errorMsg =
+                    'Compte connecté, mais impossible de récupérer la liste des appareils : ${_cleanError(e)}';
+              });
+              return;
+            }
+            if (!mounted) return;
+            if (devices.isEmpty) {
+              setState(() {
+                _loading = false;
+                _statusIsSuccess = true;
+                _statusMsg =
+                    'Compte connecté ! Aucun appareil existant à importer — vous pouvez maintenant appairer un nouvel appareil.';
+                _errorMsg = null;
+                _qrToken = null;
+              });
+              if (widget.openedFromPairTab &&
+                  widget.onConnectedForPairing != null) {
+                widget.onConnectedForPairing!();
+              }
+            } else {
+              await widget.viewModel.importDevicesFromSmartLife(
+                tokenInfo,
+                devices,
+              );
+              if (!mounted) return;
+              setState(() {
+                _loading = false;
+                _statusIsSuccess = true;
+                _statusMsg = 'Compte connecté !';
+                _qrToken = null;
+              });
+              if (widget.openedFromPairTab &&
+                  widget.onConnectedForPairing != null) {
+                widget.onConnectedForPairing!();
+              } else {
+                widget.onDone();
+              }
+            }
+          } catch (e) {
+            if (!mounted) return;
+            setState(() {
+              _loading = false;
+              _statusIsSuccess = false;
+              _errorMsg = _cleanError(e);
+            });
+          }
+        }
+      } catch (e) {
         if (!mounted) return;
-        setState(() {
-          if (postLogin) _loading = false;
-          _errorMsg = '$e';
-        });
+        if (_isTransientNetworkError(e) && ++_consecutiveNetworkFailures <= 3) {
+          setState(() {
+            _statusMsg = 'Reconnexion réseau en cours…';
+            _statusIsSuccess = false;
+            _errorMsg = null;
+          });
+        } else {
+          timer.cancel();
+          _pollTimer = null;
+          setState(() {
+            _loading = false;
+            _errorMsg = _cleanError(e);
+          });
+        }
       } finally {
         _pollInFlight = false;
       }
@@ -169,7 +304,9 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
   @override
   Widget build(BuildContext context) {
     final appName = _companionApp.displayName;
-    final qrContent = _qrToken != null ? 'tuyaSmart--qrLogin?token=$_qrToken' : null;
+    final qrContent = _qrToken != null
+        ? 'tuyaSmart--qrLogin?token=${Uri.encodeQueryComponent(_qrToken!)}'
+        : null;
     final isDesktop = widget.viewModel.platform.isDesktop;
 
     return SingleChildScrollView(
@@ -180,13 +317,59 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              ListenableBuilder(
+                listenable: widget.viewModel,
+                builder: (context, _) {
+                  if (widget.viewModel.smartLifeToken == null) {
+                    return const SizedBox.shrink();
+                  }
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: VoltColors.emerald12,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: VoltColors.emerald40),
+                    ),
+                    child: Row(
+                      children: const [
+                        Icon(
+                          Icons.check_circle_rounded,
+                          color: VoltColors.accentEmerald,
+                          size: 18,
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'Compte Smart Life connecté',
+                          style: TextStyle(
+                            color: VoltColors.accentEmerald,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
               SegmentedButton<int>(
                 segments: const [
                   ButtonSegment(value: 0, label: Text('QR Code (App)')),
                   ButtonSegment(value: 1, label: Text('Tuya IoT (API)')),
                 ],
                 selected: {_subTab},
-                onSelectionChanged: (s) => setState(() => _subTab = s.first),
+                onSelectionChanged: (s) {
+                  final next = s.first;
+                  if (next != _subTab) {
+                    if (_subTab == 0 && next != 0) {
+                      _stopPolling();
+                    }
+                    setState(() => _subTab = next);
+                  }
+                },
               ),
               const SizedBox(height: 16),
               if (_subTab == 0) ...[
@@ -218,6 +401,22 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                           height: 1.45,
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      SegmentedButton<CompanionApp>(
+                        segments: const [
+                          ButtonSegment(
+                            value: CompanionApp.smartLife,
+                            label: Text('Smart Life'),
+                          ),
+                          ButtonSegment(
+                            value: CompanionApp.tuyaSmart,
+                            label: Text('Tuya Smart'),
+                          ),
+                        ],
+                        selected: {_companionApp},
+                        onSelectionChanged: (s) =>
+                            setState(() => _companionApp = s.first),
+                      ),
                       const SizedBox(height: 14),
                       TextField(
                         controller: _userCodeCtrl,
@@ -232,7 +431,8 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
                               )
                             : const Icon(Icons.qr_code_rounded, size: 18),
                         label: Text(
@@ -254,6 +454,8 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                               data: qrContent,
                               size: 210,
                               backgroundColor: Colors.white,
+                              errorCorrectionLevel: QrErrorCorrectLevel.Q,
+                              padding: const EdgeInsets.all(14),
                             ),
                           ),
                         ),
@@ -299,8 +501,10 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                         const SizedBox(height: 12),
                         Text(
                           _statusMsg!,
-                          style: const TextStyle(
-                            color: VoltColors.accentCyan,
+                          style: TextStyle(
+                            color: _statusIsSuccess
+                                ? VoltColors.accentEmerald
+                                : VoltColors.accentCyan,
                             fontSize: 13,
                           ),
                         ),
@@ -390,7 +594,8 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                       const SizedBox(height: 10),
                       TextField(
                         controller: _deviceIdCtrl,
-                        decoration: const InputDecoration(labelText: 'Device ID'),
+                        decoration:
+                            const InputDecoration(labelText: 'Device ID'),
                       ),
                       const SizedBox(height: 14),
                       FilledButton(

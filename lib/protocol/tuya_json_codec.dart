@@ -8,6 +8,15 @@ class ParsedTuyaResponse {
   final Map<int, Object?> dps;
 }
 
+class TuyaApiException extends StateError {
+  TuyaApiException(super.message, {this.code = ''});
+
+  final String code;
+
+  @override
+  String toString() => message;
+}
+
 class TuyaJsonCodec {
   TuyaJsonCodec._();
 
@@ -70,14 +79,61 @@ class TuyaJsonCodec {
     String rawBody,
     String defaultError,
   ) {
-    final decoded = jsonDecode(rawBody);
+    final trimmed = rawBody.trim();
+    if (trimmed.isEmpty) {
+      throw TuyaApiException(defaultError);
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      throw TuyaApiException(defaultError);
+    }
     if (decoded is! Map<String, dynamic>) {
-      throw StateError(defaultError);
+      throw TuyaApiException(defaultError);
     }
     if (decoded['success'] != true) {
-      throw StateError(decoded['msg']?.toString() ?? defaultError);
+      final code = decoded['code']?.toString().trim() ?? '';
+      final rawMsg = decoded['msg']?.toString().trim() ?? '';
+      throw TuyaApiException(
+        translateApiError(code: code, rawMessage: rawMsg, fallback: defaultError),
+        code: code,
+      );
     }
     return decoded;
+  }
+
+  static String translateApiError({
+    String code = '',
+    String rawMessage = '',
+    required String fallback,
+  }) {
+    final upperCode = code.toUpperCase();
+    final lowerMsg = rawMessage.toLowerCase();
+    if (upperCode == 'USERCODE_INCORRECT' ||
+        lowerMsg.contains('user code incorrect')) {
+      return 'Code utilisateur invalide. Vérifiez-le dans Smart Life / Tuya Smart → Moi → ⚙ Paramètres → Compte et sécurité → Code utilisateur.';
+    }
+    if (upperCode.contains('EXPIRE') && upperCode.contains('QR') ||
+        lowerMsg.contains('qr') && lowerMsg.contains('expir')) {
+      return 'Le QR Code a expiré. Générez-en un nouveau puis scannez-le.';
+    }
+    if (upperCode == '1010' ||
+        upperCode == 'TOKEN_INVALID' ||
+        lowerMsg.contains('token invalid') ||
+        lowerMsg.contains('token is expired')) {
+      return 'Session Smart Life expirée. Reconnectez votre compte via le QR Code.';
+    }
+    if (upperCode == '1004' || lowerMsg.contains('sign invalid')) {
+      return 'Signature refusée par Smart Life. Vérifiez l\'heure de votre appareil ou reconnectez-vous.';
+    }
+    if (upperCode == '1106' ||
+        lowerMsg.contains('permission deny') ||
+        lowerMsg.contains('no permission')) {
+      return 'Accès refusé par Smart Life pour cette action.';
+    }
+    if (rawMessage.isNotEmpty) return rawMessage;
+    return fallback;
   }
 
   static String buildControlJson(

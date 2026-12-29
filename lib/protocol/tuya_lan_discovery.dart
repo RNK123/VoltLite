@@ -16,6 +16,7 @@ class TuyaLanDiscovery {
   static const int _suffixV35 = 0x00009966;
   static const int udpPortPlain = 6666;
   static const int udpPortEncrypted = 6667;
+  static const int udpPortV35 = 7000;
   static const int _minUdpFrameSize = 24;
   static const int _udpHeaderNoRc = TuyaPacket.headerSize;
   static const int _udpHeaderWithRc =
@@ -90,6 +91,7 @@ class TuyaLanDiscovery {
         await Future.wait([
           bindPort(udpPortPlain, false),
           bindPort(udpPortEncrypted, true),
+          bindPort(udpPortV35, true),
         ]);
       },
       onCancel: () {

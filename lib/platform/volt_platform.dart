@@ -91,10 +91,18 @@ abstract class VoltPlatform {
     String content, {
     int sizePx = defaultQrSizePx,
   }) async {
+    ui.PictureRecorder? recorder;
+    ui.Picture? picture;
+    ui.Image? image;
     try {
+      recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      canvas.drawColor(const ui.Color(0xFFFFFFFF), ui.BlendMode.src);
+      final margin = (sizePx * 0.1).roundToDouble();
       final painter = QrPainter(
         data: content,
         version: QrVersions.auto,
+        errorCorrectionLevel: QrErrorCorrectLevel.Q,
         eyeStyle: const QrEyeStyle(
           eyeShape: QrEyeShape.square,
           color: ui.Color(0xFF000000),
@@ -105,13 +113,20 @@ abstract class VoltPlatform {
         ),
         gapless: true,
       );
-      final data = await painter.toImageData(
-        sizePx.toDouble(),
-        format: ui.ImageByteFormat.png,
-      );
-      return data?.buffer.asUint8List();
+      canvas.save();
+      canvas.translate(margin, margin);
+      final qrSize = sizePx - margin * 2;
+      painter.paint(canvas, Size(qrSize, qrSize));
+      canvas.restore();
+      picture = recorder.endRecording();
+      image = await picture.toImage(sizePx, sizePx);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      return byteData?.buffer.asUint8List();
     } catch (_) {
       return null;
+    } finally {
+      image?.dispose();
+      picture?.dispose();
     }
   }
 

@@ -299,6 +299,13 @@ class MainViewModel extends ChangeNotifier {
     if (shouldReconnect) _reattachController(config);
   }
 
+  void saveSmartLifeToken(SmartLifeTokenInfo tokenInfo) {
+    if (_disposed) return;
+    _smartLifeToken = tokenInfo;
+    _repository.saveSmartLifeToken(tokenInfo);
+    notifyListeners();
+  }
+
   Future<void> importDevicesFromSmartLife(
     SmartLifeTokenInfo tokenInfo,
     List<SmartLifeImportedDevice> imported,
@@ -352,6 +359,8 @@ class MainViewModel extends ChangeNotifier {
     required String customRoom,
     required DeviceType customType,
     required List<ChannelConfig> customChannels,
+    String lanIpOverride = '',
+    TuyaProtocolVersion? protocolVersionOverride,
   }) async {
     final finalName =
         customName.trim().isNotEmpty ? customName.trim() : imported.name;
@@ -379,11 +388,14 @@ class MainViewModel extends ChangeNotifier {
       category: imported.category,
       rawChannels: finalChannels,
       localKey: imported.localKey,
-      lanIp: imported.lanIp,
+      lanIp: lanIpOverride.trim().isNotEmpty
+          ? lanIpOverride.trim()
+          : imported.lanIp,
     ).copyWith(
       room: finalRoom,
       type: customType,
       channels: finalChannels,
+      protocolVersion: protocolVersionOverride,
     );
     if (existingIdx >= 0) {
       mutable[existingIdx] = merged;

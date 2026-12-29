@@ -7,9 +7,8 @@ import 'package:flutter/foundation.dart';
 import '../model/device_models.dart';
 import '../util/diagnostic_log.dart';
 import 'smart_life_importer.dart';
-import 'tuya_crypto.dart';
 import 'tuya_lan_discovery.dart';
-import 'tuya_packet.dart';
+import 'tuya_wifi_packets.dart';
 
 enum PairingMode { ap, ez }
 
@@ -111,6 +110,19 @@ class PairingState {
   final PairedDeviceResult? result;
 }
 
+@immutable
+class ApHotspotInfo {
+  const ApHotspotInfo({
+    required this.gatewayIp,
+    required this.localIp,
+    required this.subnetBroadcastIp,
+  });
+
+  final String gatewayIp;
+  final String localIp;
+  final String subnetBroadcastIp;
+}
+
 class ProvisioningRequest {
   const ProvisioningRequest({
     required this.mode,
@@ -123,7 +135,10 @@ class ProvisioningRequest {
     this.apSendDurationMs = 15000,
     this.ezTimeoutMs = 60000,
     this.activationTimeoutMs = 75000,
+    this.apHotspotWaitMs = 90000,
   });
+
+  final int apHotspotWaitMs;
 
   final PairingMode mode;
   final String ssid;
@@ -142,20 +157,15 @@ class TuyaWifiProvisioner {
 
   static const String _tag = 'TuyaWifiProvisioner';
   static const int apUdpPort = 6669;
-  static const int apCmdConfig = 0x00000001;
+  static const int apCmdConfig = TuyaWifiPackets.apCmdConfig;
   static const int ezUdpPort = 30011;
+  static const int ezMulticastUdpPort = 30012;
   static const String ezBroadcastAddress = '255.255.255.255';
 
-  static const int _packetPrefix = 0x000055AA;
-  static const int _packetSuffix = 0x0000AA55;
-  static const int _headerSize = 16;
-  static const int _footerSize = 8;
-  static const int _minAckSize = _headerSize + _footerSize;
-
-  static const int _apSendIntervalMs = 500;
+  static const int _apSendIntervalMs = 250;
   static const int _ezInterPacketDelayMs = 4;
   static const int _ezCyclePauseMs = 40;
-  static const int _pollIntervalMs = 3000;
+  static const int _pollIntervalMs = 1500;
 
   static const String _apPrefix175 = '192.168.175.';
   static const String _apPrefix176 = '192.168.176.';
@@ -168,7 +178,7 @@ class TuyaWifiProvisioner {
     ezBroadcastAddress,
   ];
 
-  static const List<int> ezPreambleLengths = [1, 3, 6, 10];
+  static const List<int> ezPreambleLengths = TuyaWifiPackets.ezPreambleLengths;
 
   static PairingPhase nextPhase(PairingPhase current, PairingEvent event) {
     switch (event) {
@@ -195,39 +205,11 @@ class TuyaWifiProvisioner {
     }
   }
 
-  static String escapeJsonString(String raw) {
-    final sb = StringBuffer();
-    for (var i = 0; i < raw.length; i++) {
-      final ch = raw[i];
-      switch (ch) {
-        case r'\':
-          sb.write(r'\\');
-        case '"':
-          sb.write(r'\"');
-        case '\b':
-          sb.write(r'\b');
-        case '\f':
-          sb.write(r'\f');
-        case '\n':
-          sb.write(r'\n');
-        case '\r':
-          sb.write(r'\r');
-        case '\t':
-          sb.write(r'\t');
-        default:
-          final code = ch.codeUnitAt(0);
-          if (code < 0x20) {
-            sb.write('\\u${code.toRadixString(16).padLeft(4, '0')}');
-          } else {
-            sb.write(ch);
-          }
-      }
-    }
-    return sb.toString();
-  }
+  static String escapeJsonString(String raw) =>
+      TuyaWifiPackets.escapeJsonString(raw);
 
   static String buildApConfigJson(String ssid, String password, String token) =>
-      '{"ssid":"${escapeJsonString(ssid)}","passwd":"${escapeJsonString(password)}","token":"${escapeJsonString(token)}"}';
+      TuyaWifiPackets.buildApConfigJson(ssid, password, token);
 
   static Uint8List buildApConfigPacket({
     required String ssid,
@@ -235,135 +217,72 @@ class TuyaWifiProvisioner {
     required String token,
     int seqNo = 1,
   }) =>
-      _buildApConfigPacketFromPayload(
-        utf8.encode(buildApConfigJson(ssid, password, token)),
-        seqNo,
+      TuyaWifiPackets.buildApConfigPacket(
+        ssid: ssid,
+        password: password,
+        token: token,
+        seqNo: seqNo,
       );
 
-  static Uint8List _buildApConfigPacketFromPayload(
-    Uint8List payload,
-    int seqNo,
-  ) {
-    final totalLen = _headerSize + payload.length + _footerSize;
-    final frame = Uint8List(totalLen);
-    TuyaPacket.writeIntBE(frame, 0, _packetPrefix);
-    TuyaPacket.writeIntBE(frame, 4, seqNo);
-    TuyaPacket.writeIntBE(frame, 8, apCmdConfig);
-    TuyaPacket.writeIntBE(frame, 12, payload.length + _footerSize);
-    frame.setRange(_headerSize, _headerSize + payload.length, payload);
+  static bool isApAckPacket(
+    Uint8List data, {
+    int? length,
+    Uint8List? sentPacket,
+  }) =>
+      TuyaWifiPackets.isApAckPacket(
+        data,
+        length: length,
+        sentPacket: sentPacket,
+      );
 
-    final crcOffset = _headerSize + payload.length;
-    final crc = TuyaCrypto.crc32(frame, offset: 0, length: crcOffset);
-    TuyaPacket.writeIntBE(frame, crcOffset, crc);
-    TuyaPacket.writeIntBE(frame, crcOffset + 4, _packetSuffix);
-    return frame;
-  }
-
-  static bool isApAckPacket(Uint8List data, {int? length}) {
-    final len = length ?? data.length;
-    if (len < _minAckSize || len > data.length) return false;
-    if (TuyaPacket.readIntBE(data, 0) != _packetPrefix) return false;
-    final bodyLen = TuyaPacket.readIntBE(data, 12);
-    if (bodyLen < _footerSize || _headerSize + bodyLen > len) return false;
-    final suffixOffset = _headerSize + bodyLen - 4;
-    return TuyaPacket.readIntBE(data, suffixOffset) == _packetSuffix;
-  }
-
-  static int crc8(Uint8List data) {
-    var crc = 0;
-    for (final byte in data) {
-      var current = byte & 0xFF;
-      for (var bit = 0; bit < 8; bit++) {
-        final mix = (crc ^ current) & 0x01;
-        crc = crc >>> 1;
-        if (mix != 0) crc ^= 0x8C;
-        current = current >>> 1;
-      }
-    }
-    return crc & 0xFF;
-  }
+  static int crc8(Uint8List data) => TuyaWifiPackets.crc8(data);
 
   static Uint8List buildEzPayloadBytes(
     String ssid,
     String password,
     String token,
-  ) {
-    final passwdBytes = utf8.encode(password);
-    final tokenBytes = utf8.encode(token);
-    final ssidBytes = utf8.encode(ssid);
-    if (passwdBytes.length > 0xFF) {
-      throw ArgumentError('Mot de passe Wi-Fi trop long (max 255 octets).');
-    }
-    if (tokenBytes.length > 0xFF) {
-      throw ArgumentError('Jeton d\'appairage trop long (max 255 octets).');
-    }
-    final out = Uint8List(
-      1 + passwdBytes.length + 1 + tokenBytes.length + ssidBytes.length,
-    );
-    var pos = 0;
-    out[pos++] = passwdBytes.length;
-    out.setRange(pos, pos + passwdBytes.length, passwdBytes);
-    pos += passwdBytes.length;
-    out[pos++] = tokenBytes.length;
-    out.setRange(pos, pos + tokenBytes.length, tokenBytes);
-    pos += tokenBytes.length;
-    out.setRange(pos, pos + ssidBytes.length, ssidBytes);
-    return out;
-  }
+  ) =>
+      TuyaWifiPackets.buildEzPayloadBytes(ssid, password, token);
 
   static List<int> buildEzPacketLengths(
     String ssid,
     String password,
     String token,
-  ) {
-    final raw = buildEzPayloadBytes(ssid, password, token);
-    final totalLen = raw.length;
-    if (totalLen > 0xFF) {
-      throw ArgumentError(
-        'Données Wi-Fi + jeton trop longues pour le mode EZ (max 255 octets).',
-      );
-    }
-    final lenCrc = crc8(Uint8List.fromList([totalLen]));
-    final blockCount = (raw.length + 3) ~/ 4;
-    final result = <int>[
-      ...ezPreambleLengths,
-      0x10 | ((totalLen >>> 4) & 0x0F),
-      0x20 | (totalLen & 0x0F),
-      0x30 | ((lenCrc >>> 4) & 0x0F),
-      0x40 | (lenCrc & 0x0F),
-    ];
+  ) =>
+      TuyaWifiPackets.buildEzPacketLengths(ssid, password, token);
 
-    final blockBuf = Uint8List(5);
-    for (var seq = 0; seq < blockCount; seq++) {
-      final base = seq * 4;
-      final b0 = base < raw.length ? raw[base] : 0;
-      final b1 = base + 1 < raw.length ? raw[base + 1] : 0;
-      final b2 = base + 2 < raw.length ? raw[base + 2] : 0;
-      final b3 = base + 3 < raw.length ? raw[base + 3] : 0;
-      blockBuf[0] = seq & 0xFF;
-      blockBuf[1] = b0;
-      blockBuf[2] = b1;
-      blockBuf[3] = b2;
-      blockBuf[4] = b3;
-      final blockCrc = crc8(blockBuf);
-
-      result.add(0x80 | (blockCrc & 0x7F));
-      result.add(0x80 | (seq & 0x7F));
-      result.add(0x100 | (b0 & 0xFF));
-      result.add(0x100 | (b1 & 0xFF));
-      result.add(0x100 | (b2 & 0xFF));
-      result.add(0x100 | (b3 & 0xFF));
-    }
-    return result;
-  }
-
-  static String? detectDeviceApGatewayFromList(List<String> addresses) {
+  static ApHotspotInfo? detectDeviceApInfoFromList(List<String> addresses) {
     for (final addr in addresses) {
-      if (addr.startsWith(_apPrefix175)) return _apGateway175;
-      if (addr.startsWith(_apPrefix176)) return _apGateway176;
+      if (addr.startsWith(_apPrefix175)) {
+        return ApHotspotInfo(
+          gatewayIp: _apGateway175,
+          localIp: addr,
+          subnetBroadcastIp: '192.168.175.255',
+        );
+      }
+      if (addr.startsWith(_apPrefix176)) {
+        return ApHotspotInfo(
+          gatewayIp: _apGateway176,
+          localIp: addr,
+          subnetBroadcastIp: '192.168.176.255',
+        );
+      }
     }
     return null;
   }
+
+  static List<String> buildEzMulticastHeaderAddresses() =>
+      TuyaWifiPackets.buildEzMulticastHeaderAddresses();
+
+  static List<String> buildEzMulticastBodyAddresses(
+    String ssid,
+    String password,
+    String token,
+  ) =>
+      TuyaWifiPackets.buildEzMulticastBodyAddresses(ssid, password, token);
+
+  static String? detectDeviceApGatewayFromList(List<String> addresses) =>
+      detectDeviceApInfoFromList(addresses)?.gatewayIp;
 
   static Future<String?> detectDeviceApGateway() async {
     try {
@@ -376,6 +295,22 @@ class TuyaWifiProvisioner {
           for (final a in i.addresses) a.address,
       ];
       return detectDeviceApGatewayFromList(addrs);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<ApHotspotInfo?> detectDeviceApInfo() async {
+    try {
+      final ifaces = await NetworkInterface.list(
+        includeLoopback: false,
+        type: InternetAddressType.IPv4,
+      );
+      final addrs = [
+        for (final i in ifaces)
+          for (final a in i.addresses) a.address,
+      ];
+      return detectDeviceApInfoFromList(addrs);
     } catch (_) {
       return null;
     }
@@ -419,6 +354,8 @@ class TuyaWifiProvisioner {
   static Stream<PairingState> provision(
     ProvisioningRequest request, {
     Future<void Function()> Function()? acquireMulticastLock,
+    void Function(SmartLifeTokenInfo updated)? onTokenUpdated,
+    Future<void>? skipHotspotWait,
   }) async* {
     final ssid = request.ssid.trim();
     if (ssid.isEmpty) {
@@ -441,14 +378,15 @@ class TuyaWifiProvisioner {
     String rawTokenForPolling;
     int resolvedHomeId;
 
+    var activeSlToken = request.smartLifeToken;
+
     final manual = request.manualToken?.trim() ?? '';
     if (manual.isNotEmpty) {
       compositeToken = manual;
       rawTokenForPolling = manual;
       resolvedHomeId = request.homeId ?? 0;
     } else {
-      final slToken = request.smartLifeToken;
-      if (slToken == null) {
+      if (activeSlToken == null) {
         yield PairingState(
           mode: request.mode,
           phase: nextPhase(phase, PairingEvent.failed),
@@ -458,11 +396,15 @@ class TuyaWifiProvisioner {
         return;
       }
       try {
+        activeSlToken = await SmartLifeImporter.refreshTokenIfNeeded(
+          activeSlToken,
+          (u) => onTokenUpdated?.call(u),
+        );
         resolvedHomeId = request.homeId ??
-            (await SmartLifeImporter.fetchHomes(slToken)).firstOrNull?.homeId ??
+            (await SmartLifeImporter.fetchHomes(activeSlToken)).firstOrNull?.homeId ??
             (throw StateError('Aucun foyer Smart Life trouvé sur ce compte.'));
         final pairingToken = await SmartLifeImporter.createPairingToken(
-          slToken,
+          activeSlToken,
           resolvedHomeId,
         );
         compositeToken = pairingToken.compositeToken;
@@ -557,7 +499,10 @@ class TuyaWifiProvisioner {
                 targetAddrs = resolveTargets(currentGw);
               }
             }
-            final pkt = _buildApConfigPacketFromPayload(apPayload, seqNo++);
+            final pkt = TuyaWifiPackets.buildApConfigPacketFromPayload(
+              apPayload,
+              seqNo++,
+            );
             for (final addr in targetAddrs) {
               try {
                 sock.send(pkt, addr, apUdpPort);
@@ -628,10 +573,15 @@ class TuyaWifiProvisioner {
             if (DateTime.now().difference(lastPoll).inMilliseconds >=
                 _pollIntervalMs) {
               lastPoll = DateTime.now();
-              final slToken = request.smartLifeToken;
-              if (slToken != null) {
+              if (activeSlToken != null) {
+                try {
+                  activeSlToken = await SmartLifeImporter.refreshTokenIfNeeded(
+                    activeSlToken,
+                    (u) => onTokenUpdated?.call(u),
+                  );
+                } catch (_) {}
                 final activated = await _safePollActivated(
-                  tokenInfo: slToken,
+                  tokenInfo: activeSlToken!,
                   token: rawTokenForPolling,
                   existingDeviceIds: request.existingDeviceIds,
                   homeId: resolvedHomeId,
@@ -689,10 +639,15 @@ class TuyaWifiProvisioner {
       final deadline = DateTime.now()
           .add(Duration(milliseconds: request.activationTimeoutMs));
       while (DateTime.now().isBefore(deadline)) {
-        final slToken = request.smartLifeToken;
-        if (slToken != null) {
+        if (activeSlToken != null) {
+          try {
+            activeSlToken = await SmartLifeImporter.refreshTokenIfNeeded(
+              activeSlToken,
+              (u) => onTokenUpdated?.call(u),
+            );
+          } catch (_) {}
           final activated = await _safePollActivated(
-            tokenInfo: slToken,
+            tokenInfo: activeSlToken!,
             token: rawTokenForPolling,
             existingDeviceIds: request.existingDeviceIds,
             homeId: resolvedHomeId,
