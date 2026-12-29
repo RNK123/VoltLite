@@ -73,7 +73,9 @@ class LanIpResolver {
   Future<void> resolveMissingIps() async {
     if (_disposed) return;
     final missing = allDevices()
-        .where((d) => !HybridDeviceController.isPrivateLanIp(d.ip))
+        .where(
+          (d) => !d.isVeSync && !HybridDeviceController.isPrivateLanIp(d.ip),
+        )
         .toList();
     if (missing.isEmpty) return;
     final missingIdByGwId = <String, String>{
@@ -135,7 +137,7 @@ class LanIpResolver {
     if (_disposed) return;
     _lastHealAttemptMs.clear();
     final devices = allDevices()
-        .where((d) => d.localKey.length >= _minLocalKeyLen)
+        .where((d) => !d.isVeSync && d.localKey.length >= _minLocalKeyLen)
         .toList();
     if (devices.isEmpty) return;
     final openHosts = await _sharedLanPort6668Scan();

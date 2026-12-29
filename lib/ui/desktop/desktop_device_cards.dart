@@ -6,6 +6,7 @@ import '../theme/volt_theme.dart';
 import '../volt_components.dart';
 
 part 'desktop_rich_cards.dart';
+part 'desktop_purifier_card.dart';
 
 class DesktopDeviceCardSlot extends StatelessWidget {
   const DesktopDeviceCardSlot({
@@ -22,6 +23,9 @@ class DesktopDeviceCardSlot extends StatelessWidget {
     required this.onControlShutter,
     required this.onSetShutterPosition,
     required this.onRequestRenameChannel,
+    this.onPurifierPower,
+    this.onPurifierMode,
+    this.onPurifierFanLevel,
   });
 
   final DeviceConfig device;
@@ -36,6 +40,9 @@ class DesktopDeviceCardSlot extends StatelessWidget {
   final void Function(String action) onControlShutter;
   final void Function(int percent) onSetShutterPosition;
   final void Function(ChannelConfig ch) onRequestRenameChannel;
+  final void Function(bool enabled)? onPurifierPower;
+  final void Function(String mode)? onPurifierMode;
+  final void Function(int level)? onPurifierFanLevel;
 
   Future<void> _showContextMenu(BuildContext context, Offset globalPos) async {
     final overlay =
@@ -127,6 +134,19 @@ class DesktopDeviceCardSlot extends StatelessWidget {
             onContextMenu: (pos) => _showContextMenu(context, pos),
             onAction: onControlShutter,
             onSetPosition: onSetShutterPosition,
+          );
+        }
+
+        if (device.type == DeviceType.airPurifier) {
+          return _DesktopPurifierCard(
+            config: device,
+            state: state,
+            selected: selected,
+            onSelect: onSelect,
+            onContextMenu: (pos) => _showContextMenu(context, pos),
+            onPower: (on) => onPurifierPower?.call(on),
+            onMode: (mode) => onPurifierMode?.call(mode),
+            onFanLevel: (lvl) => onPurifierFanLevel?.call(lvl),
           );
         }
 

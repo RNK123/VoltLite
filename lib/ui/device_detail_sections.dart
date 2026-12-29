@@ -220,51 +220,49 @@ class _MultiChannelDetailSection extends StatelessWidget {
             color: VoltColors.surface,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: activeCount > 0 ? VoltColors.borderActive : VoltColors.border,
+              color:
+                  activeCount > 0 ? VoltColors.borderActive : VoltColors.border,
             ),
           ),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Row(
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    activeCount > 0
-                        ? 'Alimentation active'
-                        : 'Toutes les sorties sont éteintes',
-                    style: const TextStyle(
-                      color: VoltColors.textPrimary,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      activeCount > 0
+                          ? 'Alimentation active'
+                          : 'Toutes les sorties sont éteintes',
+                      style: const TextStyle(
+                        color: VoltColors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '$activeCount / ${config.channels.length} $unit',
-                    style: const TextStyle(
-                      color: VoltColors.textSecondary,
-                      fontSize: 13,
+                    const SizedBox(height: 2),
+                    Text(
+                      '$activeCount / ${config.channels.length} $unit',
+                      style: const TextStyle(
+                        color: VoltColors.textSecondary,
+                        fontSize: 13,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => onToggleAll(false),
-                    child: const Text('Tout éteindre'),
-                  ),
-                  FilledButton(
-                    onPressed: () => onToggleAll(true),
-                    child: const Text('Tout allumer'),
-                  ),
-                ],
+              const SizedBox(width: 12),
+              VoltPowerButton(
+                size: 52,
+                iconSize: 26,
+                isOn: activeCount > 0,
+                tooltip:
+                    activeCount > 0 ? 'Tout éteindre' : 'Tout allumer',
+                inactiveFill: VoltColors.background,
+                inactiveBorder: VoltColors.border,
+                inactiveIconColor: VoltColors.textSecondary,
+                onTap: () => onToggleAll(activeCount == 0),
               ),
             ],
           ),

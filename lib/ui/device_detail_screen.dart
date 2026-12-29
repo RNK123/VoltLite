@@ -7,6 +7,7 @@ import 'theme/volt_theme.dart';
 import 'volt_components.dart';
 
 part 'device_detail_sections.dart';
+part 'air_purifier_detail_section.dart';
 
 class DeviceDetailScreen extends StatelessWidget {
   const DeviceDetailScreen({
@@ -112,6 +113,8 @@ class DeviceDetailScreen extends StatelessWidget {
                                   ConnectionBadge(
                                     state: state.connectionState,
                                     latencyMs: state.latencyMs,
+                                    cloudLabel:
+                                        config.isVeSync ? 'VeSync' : 'Cloud',
                                   ),
                                 ],
                               ),
@@ -174,6 +177,32 @@ class DeviceDetailScreen extends StatelessWidget {
                                     viewModel.controlShutter(deviceId, act),
                                 onSetPosition: (pct) =>
                                     viewModel.setShutterPosition(deviceId, pct),
+                              ),
+                            DeviceType.airPurifier => _AirPurifierDetailSection(
+                                config: config,
+                                state: state,
+                                onPower: (on) =>
+                                    viewModel.setPurifierPower(deviceId, on),
+                                onMode: (mode) =>
+                                    viewModel.setPurifierMode(deviceId, mode),
+                                onFanLevel: (lvl) => viewModel
+                                    .setPurifierFanLevel(deviceId, lvl),
+                                onDisplay: (on) =>
+                                    viewModel.setPurifierDisplay(deviceId, on),
+                                onChildLock: (locked) => viewModel
+                                    .setPurifierChildLock(deviceId, locked),
+                                onAutoPreference: (type, roomSize) =>
+                                    viewModel.setPurifierAutoPreference(
+                                  deviceId,
+                                  type,
+                                  roomSize,
+                                ),
+                                onTimer: (sec) =>
+                                    viewModel.setPurifierTimer(deviceId, sec),
+                                onClearTimer: () =>
+                                    viewModel.clearPurifierTimer(deviceId),
+                                onResetFilter: () =>
+                                    viewModel.resetPurifierFilter(deviceId),
                               ),
                             final t
                                 when t == DeviceType.powerStrip ||

@@ -8,6 +8,7 @@ import '../platform/volt_platform.dart';
 import '../protocol/smart_life_importer.dart';
 import '../protocol/tuya_cloud_importer.dart';
 import '../viewmodel/main_viewmodel.dart';
+import 'add_device_vesync_section.dart';
 import 'theme/volt_theme.dart';
 
 class AddDeviceImportTab extends StatefulWidget {
@@ -359,6 +360,7 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                 segments: const [
                   ButtonSegment(value: 0, label: Text('QR Code (App)')),
                   ButtonSegment(value: 1, label: Text('Tuya IoT (API)')),
+                  ButtonSegment(value: 2, label: Text('VeSync')),
                 ],
                 selected: {_subTab},
                 onSelectionChanged: (s) {
@@ -372,7 +374,12 @@ class _AddDeviceImportTabState extends State<AddDeviceImportTab> {
                 },
               ),
               const SizedBox(height: 16),
-              if (_subTab == 0) ...[
+              if (_subTab == 2)
+                AddDeviceVeSyncSection(
+                  viewModel: widget.viewModel,
+                  onDone: widget.onDone,
+                )
+              else if (_subTab == 0) ...[
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(

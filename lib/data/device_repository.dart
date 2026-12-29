@@ -11,6 +11,7 @@ class DeviceRepository {
   static const String _keyDevices = 'devices_json_v1';
   static const String _keyDevicesCorruptBackup = 'devices_json_v1_corrupt_backup';
   static const String _keySmartLifeToken = 'smart_life_token_v1';
+  static const String _keyVeSyncToken = 'vesync_token_v1';
   static const String _keyLocalOnlyMode = 'local_only_mode_v1';
   static const String _demoIdPrefix = 'demo-';
 
@@ -20,6 +21,8 @@ class DeviceRepository {
   String? _cachedDevicesJson;
   bool _tokenLoaded = false;
   SmartLifeTokenInfo? _cachedToken;
+  bool _veSyncTokenLoaded = false;
+  VeSyncTokenInfo? _cachedVeSyncToken;
   bool? _cachedLocalOnly;
 
   List<DeviceConfig> loadDevices() {
@@ -79,11 +82,47 @@ class DeviceRepository {
     _store.putString(_keyDevices, serialized);
   }
 
-  String exportDevicesJson(List<DeviceConfig> devices) {
+  String exportDevicesJson(
+    List<DeviceConfig> devices, {
+    VeSyncTokenInfo? vesyncToken,
+  }) {
     final arr = (_cachedDevices == devices && _cachedDevicesJson != null)
         ? _cachedDevicesJson!
         : jsonEncode(devices.map((d) => d.toJson()).toList());
+    if (vesyncToken != null && vesyncToken.isValid) {
+      return '{"devices":$arr,"vesyncToken":${jsonEncode(vesyncToken.toJson())}}';
+    }
     return '{"devices":$arr}';
+  }
+
+  VeSyncTokenInfo? loadVeSyncToken() {
+    if (_veSyncTokenLoaded) return _cachedVeSyncToken;
+    final raw = _store.getString(_keyVeSyncToken);
+    VeSyncTokenInfo? parsed;
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final candidate =
+              VeSyncTokenInfo.fromJson(Map<String, dynamic>.from(decoded));
+          if (candidate.isValid) parsed = candidate;
+        }
+      } catch (_) {}
+    }
+    _cachedVeSyncToken = parsed;
+    _veSyncTokenLoaded = true;
+    return parsed;
+  }
+
+  void saveVeSyncToken(VeSyncTokenInfo? token) {
+    if (_veSyncTokenLoaded && _cachedVeSyncToken == token) return;
+    _cachedVeSyncToken = token;
+    _veSyncTokenLoaded = true;
+    if (token == null) {
+      _store.remove(_keyVeSyncToken);
+    } else {
+      _store.putString(_keyVeSyncToken, jsonEncode(token.toJson()));
+    }
   }
 
   SmartLifeTokenInfo? loadSmartLifeToken() {

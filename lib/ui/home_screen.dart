@@ -679,6 +679,9 @@ class _ResponsiveBentoGrid extends StatelessWidget {
                     onToggleChannel: viewModel.toggleChannel,
                     onToggleAllChannels: viewModel.toggleAllChannels,
                     onControlShutter: viewModel.controlShutter,
+                    onPurifierPower: viewModel.setPurifierPower,
+                    onPurifierMode: viewModel.setPurifierMode,
+                    onPurifierFanLevel: viewModel.setPurifierFanLevel,
                     onRequestRenameChannel: (deviceId, ch) =>
                         showRenameChannelDialog(
                       context: context,

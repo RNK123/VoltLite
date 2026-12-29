@@ -318,15 +318,23 @@ class PhoneSyncClient {
   static Future<String> fetchExportJson(String ip, int port) =>
       _httpGetText('http://$ip:$port/export', _httpExportReadTimeoutMs);
 
-  static List<DeviceConfig> parseExportedDevices(String rawJson) {
+  static ({List<DeviceConfig> devices, VeSyncTokenInfo? vesyncToken})
+      parseExportPayload(String rawJson) {
     final trimmed = rawJson.trim();
     if (trimmed.isEmpty) throw StateError('JSON vide.');
     final root = jsonDecode(trimmed);
     List<dynamic> list;
+    VeSyncTokenInfo? vesyncToken;
     if (root is List) {
       list = root;
     } else if (root is Map && root['devices'] is List) {
       list = root['devices'] as List;
+      final rawToken = root['vesyncToken'];
+      if (rawToken is Map) {
+        final candidate =
+            VeSyncTokenInfo.fromJson(Map<String, dynamic>.from(rawToken));
+        if (candidate.isValid) vesyncToken = candidate;
+      }
     } else if (root is Map) {
       throw StateError('Champ « devices » manquant dans le JSON.');
     } else {
@@ -335,13 +343,21 @@ class PhoneSyncClient {
     final decoded = list
         .whereType<Map>()
         .map((m) => DeviceConfig.fromJson(Map<String, dynamic>.from(m)))
-        .where((d) => d.id.trim().isNotEmpty || d.deviceId.trim().isNotEmpty)
+        .where(
+          (d) =>
+              d.id.trim().isNotEmpty ||
+              d.deviceId.trim().isNotEmpty ||
+              d.vesyncCid.trim().isNotEmpty,
+        )
         .toList();
-    if (decoded.isEmpty) {
+    if (decoded.isEmpty && vesyncToken == null) {
       throw StateError('Aucun appareil trouvé dans les données synchronisées.');
     }
-    return decoded;
+    return (devices: decoded, vesyncToken: vesyncToken);
   }
+
+  static List<DeviceConfig> parseExportedDevices(String rawJson) =>
+      parseExportPayload(rawJson).devices;
 
   static (String host, int port)? parseHostPort(
     String rawInput, {
