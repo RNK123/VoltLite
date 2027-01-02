@@ -12,6 +12,7 @@ class DeviceRepository {
   static const String _keyDevicesCorruptBackup = 'devices_json_v1_corrupt_backup';
   static const String _keySmartLifeToken = 'smart_life_token_v1';
   static const String _keyLocalOnlyMode = 'local_only_mode_v1';
+  static const String _keyAllOffLocked = 'all_off_locked_v1';
   static const String _demoIdPrefix = 'demo-';
 
   final KeyValueStore _store;
@@ -21,6 +22,7 @@ class DeviceRepository {
   bool _tokenLoaded = false;
   SmartLifeTokenInfo? _cachedToken;
   bool? _cachedLocalOnly;
+  bool? _cachedAllOffLocked;
 
   List<DeviceConfig> loadDevices() {
     if (_cachedDevices != null) return _cachedDevices!;
@@ -126,5 +128,18 @@ class DeviceRepository {
     if (_cachedLocalOnly == enabled) return;
     _cachedLocalOnly = enabled;
     _store.putBoolean(_keyLocalOnlyMode, enabled);
+  }
+
+  bool loadAllOffLocked() {
+    if (_cachedAllOffLocked != null) return _cachedAllOffLocked!;
+    final value = _store.getBoolean(_keyAllOffLocked, true);
+    _cachedAllOffLocked = value;
+    return value;
+  }
+
+  void saveAllOffLocked(bool locked) {
+    if (_cachedAllOffLocked == locked) return;
+    _cachedAllOffLocked = locked;
+    _store.putBoolean(_keyAllOffLocked, locked);
   }
 }

@@ -546,8 +546,11 @@ class _DesktopTopBar extends StatelessWidget {
                             viewModel.localOnlyMode,
                           );
                           var totalWatts = 0.0;
+                          var anyOn = false;
                           for (final d in viewModel.devices) {
-                            final w = states[d.id]?.power.watts ?? 0;
+                            final st = states[d.id];
+                            if (st?.isAnyOn ?? false) anyOn = true;
+                            final w = st?.power.watts ?? 0;
                             if (w > 0.05) totalWatts += w;
                           }
                           return Row(
@@ -562,6 +565,16 @@ class _DesktopTopBar extends StatelessWidget {
                                 const SizedBox(width: 6),
                                 _WattsStatusPill(
                                   watts: totalWatts,
+                                ),
+                              ],
+                              if (anyOn && !(compact && searchOpen)) ...[
+                                const SizedBox(width: 8),
+                                _AllOffLockControl(
+                                  locked: viewModel.allOffLocked,
+                                  onToggleLock: () => viewModel.setAllOffLocked(
+                                    !viewModel.allOffLocked,
+                                  ),
+                                  onTurnAllOff: viewModel.turnAllOff,
                                 ),
                               ],
                             ],
@@ -676,26 +689,29 @@ class _DesktopTopBar extends StatelessWidget {
                   },
                 ),
                 const SizedBox(width: 10),
-                Tooltip(
-                  message: 'Ajouter un appareil (Ctrl+N)',
-                  child: FilledButton.icon(
-                    onPressed: onAddDevice,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: VoltColors.accentAmber,
-                      foregroundColor: VoltColors.background,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: Tooltip(
+                    message: 'Ajouter un appareil (Ctrl+N)',
+                    child: FilledButton.icon(
+                      onPressed: onAddDevice,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: VoltColors.accentAmber,
+                        foregroundColor: VoltColors.background,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        minimumSize: const Size(0, 34),
+                        shape: const StadiumBorder(),
                       ),
-                      minimumSize: const Size(0, 36),
-                      shape: const StadiumBorder(),
-                    ),
-                    icon: const Icon(Icons.add_rounded, size: 17),
-                    label: const Text(
-                      'Ajouter',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: const Text(
+                        'Ajouter',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),
@@ -703,6 +719,42 @@ class _DesktopTopBar extends StatelessWidget {
               ],
             ),
           ),
+            ),
+            ValueListenableBuilder<String?>(
+              valueListenable: viewModel.lockNotice,
+              builder: (_, msg, __) => msg == null
+                  ? const SizedBox.shrink()
+                  : Container(
+                      width: double.infinity,
+                      color: VoltColors.amber14,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 5,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.lock_rounded,
+                            size: 13.5,
+                            color: VoltColors.accentAmber,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              msg,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: VoltColors.accentAmber,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
             ),
             ValueListenableBuilder<bool>(
               valueListenable: viewModel.isScanning,

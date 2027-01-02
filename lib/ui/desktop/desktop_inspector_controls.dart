@@ -421,19 +421,22 @@ class _TechRow extends StatelessWidget {
         ),
         if (onCopy != null) ...[
           const SizedBox(width: 6),
-          Tooltip(
-            message: copied ? 'Copié !' : 'Copier',
-            child: InkWell(
-              onTap: onCopy,
-              borderRadius: BorderRadius.circular(6),
-              child: Padding(
-                padding: const EdgeInsets.all(3),
-                child: Icon(
-                  copied ? Icons.check_rounded : Icons.copy_rounded,
-                  size: 13.5,
-                  color: copied
-                      ? VoltColors.accentEmerald
-                      : VoltColors.textSecondary,
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: Tooltip(
+              message: copied ? 'Copié !' : 'Copier',
+              child: InkWell(
+                onTap: onCopy,
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding: const EdgeInsets.all(3),
+                  child: Icon(
+                    copied ? Icons.check_rounded : Icons.copy_rounded,
+                    size: 13.5,
+                    color: copied
+                        ? VoltColors.accentEmerald
+                        : VoltColors.textSecondary,
+                  ),
                 ),
               ),
             ),
@@ -515,14 +518,18 @@ class _InspectorIconBtnState extends State<_InspectorIconBtn> {
 class _InspectorChannelRow extends StatefulWidget {
   const _InspectorChannelRow({
     required this.channel,
+    required this.effectiveLocked,
     required this.isOn,
     required this.onToggle,
+    required this.onToggleLock,
     required this.onRename,
   });
 
   final ChannelConfig channel;
+  final bool effectiveLocked;
   final bool isOn;
   final VoidCallback onToggle;
+  final VoidCallback onToggleLock;
   final VoidCallback onRename;
 
   @override
@@ -535,6 +542,7 @@ class _InspectorChannelRowState extends State<_InspectorChannelRow> {
   @override
   Widget build(BuildContext context) {
     final on = widget.isOn;
+    final locked = widget.effectiveLocked;
     return Semantics(
       button: true,
       toggled: on,
@@ -553,7 +561,11 @@ class _InspectorChannelRowState extends State<_InspectorChannelRow> {
             border: Border.all(
               color: on
                   ? VoltColors.amber50
-                  : (_hovered ? VoltColors.borderStrong : VoltColors.border),
+                  : (locked
+                      ? VoltColors.amber35
+                      : (_hovered
+                          ? VoltColors.borderStrong
+                          : VoltColors.border)),
             ),
           ),
           child: Material(
@@ -604,7 +616,7 @@ class _InspectorChannelRowState extends State<_InspectorChannelRow> {
                             ),
                           ),
                           Text(
-                            'DP ${widget.channel.dpId} · ${on ? 'Allumé' : 'Éteint'}',
+                            'DP ${widget.channel.dpId} · ${on ? 'Allumé' : 'Éteint'}${locked ? ' · Verrouillé' : ''}',
                             style: const TextStyle(
                               color: VoltColors.textSecondary,
                               fontSize: 11.5,
@@ -612,6 +624,17 @@ class _InspectorChannelRowState extends State<_InspectorChannelRow> {
                           ),
                         ],
                       ),
+                    ),
+                    _InspectorIconBtn(
+                      icon: locked
+                          ? Icons.lock_rounded
+                          : Icons.lock_open_rounded,
+                      tooltip: locked
+                          ? 'Déverrouiller ${widget.channel.name}'
+                          : 'Verrouiller ${widget.channel.name}',
+                      color: locked ? VoltColors.accentAmber : null,
+                      size: 15,
+                      onTap: widget.onToggleLock,
                     ),
                     IgnorePointer(
                       ignoring: !_hovered,

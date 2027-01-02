@@ -43,9 +43,45 @@ class HomeScreen extends StatelessWidget {
 
             return Column(
               children: [
-                _HomeTopBar(
+                  _HomeTopBar(
                   viewModel: viewModel,
                   onAddDevice: onAddDevice,
+                ),
+                ValueListenableBuilder<String?>(
+                  valueListenable: viewModel.lockNotice,
+                  builder: (_, msg, __) => msg == null
+                      ? const SizedBox.shrink()
+                      : Container(
+                          width: double.infinity,
+                          color: VoltColors.amber14,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.lock_rounded,
+                                size: 14,
+                                color: VoltColors.accentAmber,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  msg,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: VoltColors.accentAmber,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                 ),
                 const Divider(height: 1, color: VoltColors.borderSubtle),
                 if (devices.isEmpty)
@@ -334,6 +370,48 @@ class _HomeOptionsSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
+              ListenableBuilder(
+                listenable: viewModel,
+                builder: (_, __) {
+                  final allOffLocked = viewModel.allOffLocked;
+                  return _SheetActionTile(
+                    icon: allOffLocked
+                        ? Icons.lock_rounded
+                        : Icons.power_settings_new_rounded,
+                    iconColor: allOffLocked
+                        ? VoltColors.accentAmber
+                        : VoltColors.accentCoral,
+                    iconBg: allOffLocked
+                        ? VoltColors.amber14
+                        : VoltColors.coral14,
+                    title: 'Tout couper',
+                    subtitle: allOffLocked
+                        ? 'Verrouillé — déverrouillez le cadenas à droite pour couper'
+                        : 'Couper tous les appareils non verrouillés',
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      viewModel.turnAllOff();
+                    },
+                    trailing: IconButton(
+                      tooltip: allOffLocked
+                          ? 'Déverrouiller Tout couper'
+                          : 'Verrouiller Tout couper',
+                      onPressed: () =>
+                          viewModel.setAllOffLocked(!allOffLocked),
+                      icon: Icon(
+                        allOffLocked
+                            ? Icons.lock_rounded
+                            : Icons.lock_open_rounded,
+                        size: 20,
+                        color: allOffLocked
+                            ? VoltColors.accentAmber
+                            : VoltColors.textSecondary,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
               ListenableBuilder(
                 listenable: viewModel,
                 builder: (_, __) {

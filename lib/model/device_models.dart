@@ -46,29 +46,39 @@ class ChannelConfig {
     required this.dpId,
     required this.name,
     this.commandCode = 'switch_1',
+    this.locked = false,
   });
 
   final int dpId;
   final String name;
   final String commandCode;
+  final bool locked;
 
-  ChannelConfig copyWith({int? dpId, String? name, String? commandCode}) =>
+  ChannelConfig copyWith({
+    int? dpId,
+    String? name,
+    String? commandCode,
+    bool? locked,
+  }) =>
       ChannelConfig(
         dpId: dpId ?? this.dpId,
         name: name ?? this.name,
         commandCode: commandCode ?? this.commandCode,
+        locked: locked ?? this.locked,
       );
 
   Map<String, dynamic> toJson() => {
         'dpId': dpId,
         'name': name,
         'commandCode': commandCode,
+        if (locked) 'locked': true,
       };
 
   factory ChannelConfig.fromJson(Map<String, dynamic> json) => ChannelConfig(
         dpId: (json['dpId'] as num?)?.toInt() ?? 1,
         name: (json['name'] as String?) ?? 'Principal',
         commandCode: (json['commandCode'] as String?) ?? 'switch_1',
+        locked: (json['locked'] as bool?) ?? false,
       );
 
   @override
@@ -77,10 +87,11 @@ class ChannelConfig {
       other is ChannelConfig &&
           dpId == other.dpId &&
           name == other.name &&
-          commandCode == other.commandCode;
+          commandCode == other.commandCode &&
+          locked == other.locked;
 
   @override
-  int get hashCode => Object.hash(dpId, name, commandCode);
+  int get hashCode => Object.hash(dpId, name, commandCode, locked);
 }
 
 enum ConnectionState { connected, cloud, connecting, offline }
@@ -112,6 +123,7 @@ class DeviceConfig {
     this.voltageDp = 20,
     this.currentDp = 18,
     this.countdownDp = 9,
+    this.locked = false,
   });
 
   final String id;
@@ -136,6 +148,7 @@ class DeviceConfig {
   final int voltageDp;
   final int currentDp;
   final int countdownDp;
+  final bool locked;
 
   int get primaryDpId => channels.isNotEmpty ? channels.first.dpId : 1;
 
@@ -184,6 +197,7 @@ class DeviceConfig {
     int? voltageDp,
     int? currentDp,
     int? countdownDp,
+    bool? locked,
   }) =>
       DeviceConfig(
         id: id ?? this.id,
@@ -209,6 +223,7 @@ class DeviceConfig {
         voltageDp: voltageDp ?? this.voltageDp,
         currentDp: currentDp ?? this.currentDp,
         countdownDp: countdownDp ?? this.countdownDp,
+        locked: locked ?? this.locked,
       );
 
   Map<String, dynamic> toJson() => {
@@ -234,6 +249,7 @@ class DeviceConfig {
         'voltageDp': voltageDp,
         'currentDp': currentDp,
         'countdownDp': countdownDp,
+        if (locked) 'locked': true,
       };
 
   factory DeviceConfig.fromJson(Map<String, dynamic> json) {
@@ -269,6 +285,7 @@ class DeviceConfig {
       voltageDp: (json['voltageDp'] as num?)?.toInt() ?? 20,
       currentDp: (json['currentDp'] as num?)?.toInt() ?? 18,
       countdownDp: (json['countdownDp'] as num?)?.toInt() ?? 9,
+      locked: (json['locked'] as bool?) ?? false,
     );
   }
 
@@ -297,7 +314,8 @@ class DeviceConfig {
           powerDp == other.powerDp &&
           voltageDp == other.voltageDp &&
           currentDp == other.currentDp &&
-          countdownDp == other.countdownDp;
+          countdownDp == other.countdownDp &&
+          locked == other.locked;
 
   @override
   int get hashCode => Object.hash(
@@ -320,7 +338,7 @@ class DeviceConfig {
         shutterSupportsPosition,
         strategySynced,
         powerDp,
-        Object.hash(voltageDp, currentDp, countdownDp),
+        Object.hash(voltageDp, currentDp, countdownDp, locked),
       );
 }
 

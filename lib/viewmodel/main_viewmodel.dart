@@ -12,6 +12,7 @@ import '../protocol/phone_sync_server.dart';
 import '../protocol/smart_life_importer.dart';
 import '../protocol/tuya_cloud_importer.dart';
 import '../protocol/tuya_local_client.dart';
+import '../protocol/tuya_transport.dart';
 import '../update/app_update_manager.dart';
 import '../util/diagnostic_log.dart';
 import 'device_import_helpers.dart' as import_helpers;
@@ -35,8 +36,8 @@ class MainViewModel extends ChangeNotifier {
   }
 
   static const DeviceRuntimeState emptyRuntimeState = DeviceRuntimeState();
-  static const int _preWarmResumeMs = 3500;
-  static const int _preWarmDetailMs = 4000;
+  static const int _preWarmResumeMs = 5000;
+  static const int _preWarmDetailMs = 8000;
   static const int _backgroundDisconnectGraceMs = 1500;
   static const int _updateStartupDelayMs = 2000;
   static const int maxChannelNameLength = 24;
@@ -53,6 +54,7 @@ class MainViewModel extends ChangeNotifier {
   Map<String, DeviceConfig> _deviceMap = const {};
   String? _selectedRoom;
   bool _localOnlyMode = true;
+  bool _allOffLocked = true;
   SmartLifeTokenInfo? _smartLifeToken;
   bool _isForeground = true;
   bool _disposed = false;
@@ -65,14 +67,17 @@ class MainViewModel extends ChangeNotifier {
       ValueNotifier(const {});
   final ValueNotifier<PhoneSyncClientState> phoneSyncClientState =
       ValueNotifier(const PhoneSyncIdle());
+  final ValueNotifier<String?> lockNotice = ValueNotifier(null);
 
   Timer? _backgroundDisconnectTimer;
   Timer? _updateStartupTimer;
+  Timer? _lockNoticeTimer;
   int _phoneSyncClientGen = 0;
 
   List<DeviceConfig> get devices => _devices;
   String? get selectedRoom => _selectedRoom;
   bool get localOnlyMode => _localOnlyMode;
+  bool get allOffLocked => _allOffLocked;
   SmartLifeTokenInfo? get smartLifeToken => _smartLifeToken;
   bool get hasCloudToken => _smartLifeToken != null;
   String get appVersion => platform.appVersion;
@@ -97,11 +102,15 @@ class MainViewModel extends ChangeNotifier {
 
   void _loadInitialState({required bool autoCheckUpdate}) {
     _localOnlyMode = _repository.loadLocalOnlyMode();
+    _allOffLocked = _repository.loadAllOffLocked();
     _smartLifeToken = _repository.loadSmartLifeToken();
     final loaded = _repository.loadDevices();
     _setDevices(loaded);
     for (final cfg in loaded) {
       _attachController(cfg, warmOnConnect: _isForeground);
+    }
+    if (!_localOnlyMode && _smartLifeToken != null && _isForeground) {
+      unawaited(TuyaTransport.preWarmHost(_smartLifeToken!.endpoint));
     }
     if (loaded.any((d) => !HybridDeviceController.isPrivateLanIp(d.ip))) {
       unawaited(
@@ -169,6 +178,9 @@ class MainViewModel extends ChangeNotifier {
     for (final ctrl in _controllers.values) {
       ctrl.preWarm(_preWarmResumeMs);
     }
+    if (!_localOnlyMode && _smartLifeToken != null) {
+      unawaited(TuyaTransport.preWarmHost(_smartLifeToken!.endpoint));
+    }
   }
 
   void onAppPaused() {
@@ -187,9 +199,75 @@ class MainViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _showLockNotice(String message) {
+    if (_disposed) return;
+    lockNotice.value = message;
+    _lockNoticeTimer?.cancel();
+    _lockNoticeTimer = Timer(const Duration(milliseconds: 3200), () {
+      if (!_disposed) lockNotice.value = null;
+    });
+  }
+
+  bool isDeviceLocked(String deviceId) => _deviceMap[deviceId]?.locked ?? false;
+
+  bool isChannelLocked(String deviceId, int dpId) {
+    final cfg = _deviceMap[deviceId];
+    if (cfg == null) return false;
+    if (cfg.locked) return true;
+    for (final ch in cfg.channels) {
+      if (ch.dpId == dpId) return ch.locked;
+    }
+    return false;
+  }
+
+  void setAllOffLocked(bool locked) {
+    if (_allOffLocked == locked) return;
+    _allOffLocked = locked;
+    _repository.saveAllOffLocked(locked);
+    notifyListeners();
+  }
+
+  void setDeviceLocked(String deviceId, bool locked) {
+    final idx = _devices.indexWhere((d) => d.id == deviceId);
+    if (idx < 0 || _devices[idx].locked == locked) return;
+    final updated = List<DeviceConfig>.of(_devices);
+    updated[idx] = _devices[idx].copyWith(locked: locked);
+    _setDevices(updated);
+    _repository.saveDevices(updated);
+  }
+
+  void setChannelLocked(String deviceId, int dpId, bool locked) {
+    final idx = _devices.indexWhere((d) => d.id == deviceId);
+    if (idx < 0) return;
+    final cfg = _devices[idx];
+    final chIdx = cfg.channels.indexWhere((c) => c.dpId == dpId);
+    if (chIdx < 0 || cfg.channels[chIdx].locked == locked) return;
+    final updatedChannels = List<ChannelConfig>.of(cfg.channels);
+    updatedChannels[chIdx] = updatedChannels[chIdx].copyWith(locked: locked);
+    final updatedList = List<DeviceConfig>.of(_devices);
+    updatedList[idx] = cfg.copyWith(channels: updatedChannels);
+    _setDevices(updatedList);
+    _repository.saveDevices(updatedList);
+  }
+
   void toggleChannel(String deviceId, int dpId) {
     final cur = runtimeStates.value[deviceId] ?? emptyRuntimeState;
-    final nextOn = !(cur.channelStates[dpId] ?? false);
+    final currentlyOn = cur.channelStates[dpId] ?? false;
+    if (currentlyOn && isChannelLocked(deviceId, dpId)) {
+      final cfg = _deviceMap[deviceId];
+      var label = cfg?.name ?? deviceId;
+      if (cfg != null && !cfg.locked) {
+        for (final ch in cfg.channels) {
+          if (ch.dpId == dpId) {
+            label = ch.name;
+            break;
+          }
+        }
+      }
+      _showLockNotice('$label est verrouillé — déverrouillez pour éteindre');
+      return;
+    }
+    final nextOn = !currentlyOn;
     _updateDeviceRuntimeState(
       deviceId,
       (s) => s.copyWith(channelStates: {...s.channelStates, dpId: nextOn}),
@@ -200,15 +278,86 @@ class MainViewModel extends ChangeNotifier {
   void toggleAllChannels(String deviceId, bool turnOn) {
     final config = _deviceMap[deviceId];
     if (config == null) return;
-    final dps = <int, Object?>{for (final ch in config.channels) ch.dpId: turnOn};
+    if (!turnOn && config.locked) {
+      _showLockNotice(
+        '${config.name} est verrouillé — déverrouillez pour éteindre',
+      );
+      return;
+    }
+    final dps = <int, Object?>{};
+    var skippedLocked = 0;
+    for (final ch in config.channels) {
+      if (!turnOn && ch.locked) {
+        skippedLocked++;
+        continue;
+      }
+      dps[ch.dpId] = turnOn;
+    }
+    if (dps.isEmpty) {
+      if (!turnOn && skippedLocked > 0) {
+        _showLockNotice(
+          'Toutes les prises de ${config.name} sont verrouillées',
+        );
+      }
+      return;
+    }
     _updateDeviceRuntimeState(deviceId, (s) {
       final updated = Map<int, bool>.of(s.channelStates);
-      for (final ch in config.channels) {
-        updated[ch.dpId] = turnOn;
+      for (final dpId in dps.keys) {
+        updated[dpId] = turnOn;
       }
       return s.copyWith(channelStates: updated);
     });
     _launchSetDps(deviceId, dps);
+    if (!turnOn && skippedLocked > 0) {
+      _showLockNotice(
+        '$skippedLocked prise(s) verrouillée(s) protégée(s) sur ${config.name}',
+      );
+    }
+  }
+
+  void turnAllOff() {
+    if (_allOffLocked) {
+      _showLockNotice(
+        '« Tout couper » est verrouillé — déverrouillez le cadenas d\'abord',
+      );
+      return;
+    }
+    var skippedLocked = 0;
+    for (final dev in _devices) {
+      final st = runtimeStates.value[dev.id] ?? emptyRuntimeState;
+      if (dev.locked) {
+        if (st.isAnyOn) skippedLocked++;
+        continue;
+      }
+      if (dev.channels.isEmpty) continue;
+      final dps = <int, Object?>{};
+      for (final ch in dev.channels) {
+        final on = st.channelStates[ch.dpId] ?? false;
+        if (!on) continue;
+        if (ch.locked) {
+          skippedLocked++;
+          continue;
+        }
+        dps[ch.dpId] = false;
+      }
+      if (dps.isNotEmpty) {
+        _updateDeviceRuntimeState(dev.id, (s) {
+          final updated = Map<int, bool>.of(s.channelStates);
+          for (final dpId in dps.keys) {
+            updated[dpId] = false;
+          }
+          return s.copyWith(channelStates: updated);
+        });
+        _launchSetDps(dev.id, dps);
+      }
+    }
+    setAllOffLocked(true);
+    if (skippedLocked > 0) {
+      _showLockNotice(
+        '$skippedLocked appareil(s)/prise(s) verrouillé(s) protégé(s)',
+      );
+    }
   }
 
   void renameChannel(String deviceId, int dpId, String newName) {
@@ -233,12 +382,22 @@ class MainViewModel extends ChangeNotifier {
   void setCountdown(String deviceId, int seconds) {
     final config = _deviceMap[deviceId];
     if (config == null) return;
+    if (seconds > 0 && config.locked) {
+      _showLockNotice('${config.name} est verrouillé');
+      return;
+    }
     _launchSetDps(deviceId, {config.countdownDp: seconds});
   }
 
   void controlShutter(String deviceId, String action) {
     final config = _deviceMap[deviceId];
     if (config == null) return;
+    if (config.locked) {
+      _showLockNotice(
+        '${config.name} est verrouillé — déverrouillez pour actionner',
+      );
+      return;
+    }
     final mapped = switch (action) {
       'open' => (config.shutterUseOnOff && config.shutterOpenValue == 'open')
           ? 'on'
@@ -263,6 +422,12 @@ class MainViewModel extends ChangeNotifier {
   void setShutterPosition(String deviceId, int percent) {
     final config = _deviceMap[deviceId];
     if (config == null) return;
+    if (config.locked) {
+      _showLockNotice(
+        '${config.name} est verrouillé — déverrouillez pour actionner',
+      );
+      return;
+    }
     final clamped = percent.clamp(0, 100);
     _updateDeviceRuntimeState(
       deviceId,
@@ -789,6 +954,7 @@ class MainViewModel extends ChangeNotifier {
     _disposed = true;
     _backgroundDisconnectTimer?.cancel();
     _updateStartupTimer?.cancel();
+    _lockNoticeTimer?.cancel();
     _phoneSyncClientGen++;
     _lanResolver.dispose();
     _updateManager.close();
@@ -802,6 +968,7 @@ class MainViewModel extends ChangeNotifier {
     _deviceStateNotifiers.clear();
     runtimeStates.dispose();
     phoneSyncClientState.dispose();
+    lockNotice.dispose();
     platform.markWifiLockReleased();
     super.dispose();
   }

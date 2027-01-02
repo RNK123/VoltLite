@@ -12,8 +12,8 @@ import 'tuya_packet.dart';
 import 'tuya_transport.dart';
 
 abstract class DeviceController {
-  static const int defaultPreWarmMs = 3500;
-  static const int maxPreWarmMs = 5000;
+  static const int defaultPreWarmMs = 5000;
+  static const int maxPreWarmMs = 12000;
 
   ValueListenable<DeviceRuntimeState> get state;
 
@@ -63,7 +63,8 @@ class TuyaLocalClient implements DeviceController {
   static const int _warmReadTimeoutMs = 500;
   static const int _unackedReadTimeoutMs = 150;
   static const int _unackedRetryWindowMs = 500;
-  static const int _postCommandWarmMs = 3000;
+  static const int _postCommandWarmMs = 8000;
+  static const int _postQueryWarmMs = 6000;
   static const int _foregroundPollMs = 8000;
   static const int _coldWakeIdleThresholdMs = 2000;
   static const int _coldWakeCooldownMs = 1500;
@@ -365,6 +366,9 @@ class TuyaLocalClient implements DeviceController {
         _hasVerifiedOnce = true;
         _activeSession = session;
         _markConnected();
+        if (_isForegroundProvider()) {
+          _extendWarm(_nowMs() + _postQueryWarmMs);
+        }
       }
 
       // Warm reuse loop.

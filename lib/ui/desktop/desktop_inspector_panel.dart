@@ -123,6 +123,20 @@ class DesktopInspectorPanel extends StatelessWidget {
                         ),
                         const Spacer(),
                         _InspectorIconBtn(
+                          icon: config.locked
+                              ? Icons.lock_rounded
+                              : Icons.lock_open_rounded,
+                          tooltip: config.locked
+                              ? 'Déverrouiller l\'appareil'
+                              : 'Verrouiller l\'appareil',
+                          color: config.locked ? VoltColors.accentAmber : null,
+                          onTap: () => viewModel.setDeviceLocked(
+                            deviceId,
+                            !config.locked,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        _InspectorIconBtn(
                           icon: Icons.refresh_rounded,
                           tooltip: 'Actualiser l\'état',
                           onTap: () => viewModel.refreshDevice(deviceId),
@@ -207,6 +221,8 @@ class DesktopInspectorPanel extends StatelessWidget {
                             viewModel.toggleChannel(deviceId, dp),
                         onToggleAll: (on) =>
                             viewModel.toggleAllChannels(deviceId, on),
+                        onToggleChannelLock: (dp, locked) =>
+                            viewModel.setChannelLocked(deviceId, dp, locked),
                         onRenameChannel: (ch) => showRenameChannelDialog(
                           context: context,
                           channel: ch,
@@ -486,6 +502,7 @@ class _InspectorMultiChannelBody extends StatelessWidget {
     required this.state,
     required this.onToggleChannel,
     required this.onToggleAll,
+    required this.onToggleChannelLock,
     required this.onRenameChannel,
   });
 
@@ -493,6 +510,7 @@ class _InspectorMultiChannelBody extends StatelessWidget {
   final DeviceRuntimeState state;
   final void Function(int dpId) onToggleChannel;
   final void Function(bool turnOn) onToggleAll;
+  final void Function(int dpId, bool locked) onToggleChannelLock;
   final void Function(ChannelConfig ch) onRenameChannel;
 
   @override
@@ -522,8 +540,10 @@ class _InspectorMultiChannelBody extends StatelessWidget {
         for (final ch in config.channels) ...[
           _InspectorChannelRow(
             channel: ch,
+            effectiveLocked: config.locked || ch.locked,
             isOn: state.channelStates[ch.dpId] ?? false,
             onToggle: () => onToggleChannel(ch.dpId),
+            onToggleLock: () => onToggleChannelLock(ch.dpId, !ch.locked),
             onRename: () => onRenameChannel(ch),
           ),
           const SizedBox(height: 6),
