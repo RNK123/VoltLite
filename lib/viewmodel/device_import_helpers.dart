@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-
 import '../model/device_models.dart';
 import '../protocol/smart_life_importer.dart';
 
@@ -11,6 +9,16 @@ final RegExp _genericChannelNameRegex = RegExp(
 bool isGenericChannelName(String name) =>
     name.trim().isEmpty || _genericChannelNameRegex.hasMatch(name.trim());
 
+bool _channelsProtocolEqual(List<ChannelConfig> a, List<ChannelConfig> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i].dpId != b[i].dpId || a[i].commandCode != b[i].commandCode) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool needsControllerReconnect(DeviceConfig? existing, DeviceConfig updated) =>
     existing == null ||
     existing.ip != updated.ip ||
@@ -18,7 +26,7 @@ bool needsControllerReconnect(DeviceConfig? existing, DeviceConfig updated) =>
     existing.localKey != updated.localKey ||
     existing.protocolVersion != updated.protocolVersion ||
     existing.type != updated.type ||
-    !listEquals(existing.channels, updated.channels) ||
+    !_channelsProtocolEqual(existing.channels, updated.channels) ||
     existing.shutterControlDp != updated.shutterControlDp ||
     existing.shutterOpenValue != updated.shutterOpenValue ||
     existing.shutterCloseValue != updated.shutterCloseValue ||
@@ -38,14 +46,15 @@ DeviceConfig mergeImportedDevice({
     category,
     rawChannels.map((c) => c.dpId).toList(),
   );
-  final existingNamesByDp = {
+  final existingByDp = {
     if (existing != null)
-      for (final ch in existing.channels) ch.dpId: ch.name,
+      for (final ch in existing.channels) ch.dpId: ch,
   };
   final channels = type == DeviceType.rollerShutter
       ? const <ChannelConfig>[]
       : rawChannels.map((ch) {
-          final existingName = existingNamesByDp[ch.dpId]?.trim();
+          final prev = existingByDp[ch.dpId];
+          final existingName = prev?.name.trim();
           String chosenName;
           if (existingName != null &&
               existingName.isNotEmpty &&
@@ -58,7 +67,9 @@ DeviceConfig mergeImportedDevice({
           } else {
             chosenName = ch.name;
           }
-          return chosenName == ch.name ? ch : ch.copyWith(name: chosenName);
+          final chosenLocked = ch.locked || (prev?.locked ?? false);
+          if (chosenName == ch.name && chosenLocked == ch.locked) return ch;
+          return ch.copyWith(name: chosenName, locked: chosenLocked);
         }).toList();
 
   final base = existing ??
@@ -136,10 +147,28 @@ DeviceConfig mergeImportedDevice({
     final existingIdx = indexById[item.id] ??
         (item.deviceId.isNotEmpty ? indexByDevId[item.deviceId] : null);
     final existing = existingIdx != null ? mutable[existingIdx] : null;
+    final mergedChannels = existing == null || item.channels.isEmpty
+        ? item.channels
+        : () {
+            final existingByDp = {
+              for (final ch in existing.channels) ch.dpId: ch,
+            };
+            return item.channels.map((ch) {
+              final prev = existingByDp[ch.dpId];
+              if (prev == null) return ch;
+              final keepLocked = ch.locked || prev.locked;
+              if (keepLocked != ch.locked) {
+                return ch.copyWith(locked: keepLocked);
+              }
+              return ch;
+            }).toList();
+          }();
     final normalized = existing != null
         ? item.copyWith(
             id: existing.id,
             ip: item.ip.isNotEmpty ? item.ip : existing.ip,
+            locked: item.locked || existing.locked,
+            channels: mergedChannels,
           )
         : item;
     if (existingIdx != null) {

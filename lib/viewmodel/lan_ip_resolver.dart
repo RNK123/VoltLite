@@ -17,6 +17,8 @@ class LanIpResolver {
 
   static const int _udpDiscoveryTimeoutMs = 2500;
   static const int _healCooldownMs = 15000;
+  static const int _healBackoffMidMs = 60000;
+  static const int _healBackoffMaxMs = 600000;
   static const int _minLocalKeyLen = 16;
 
   final Future<void Function()> Function() acquireMulticastLock;
@@ -29,6 +31,7 @@ class LanIpResolver {
   final ValueNotifier<bool> isScanning = ValueNotifier(false);
 
   final Map<String, int> _lastHealAttemptMs = {};
+  final Map<String, int> _healAttemptCount = {};
   Future<List<String>>? _inFlightPort6668Scan;
   StreamSubscription<DiscoveredTuyaDevice>? _scanSub;
   bool _disposed = false;
@@ -59,6 +62,7 @@ class LanIpResolver {
 
   void pruneDevice(String deviceId) {
     _lastHealAttemptMs.remove(deviceId);
+    _healAttemptCount.remove(deviceId);
   }
 
   void dispose() {
@@ -134,6 +138,7 @@ class LanIpResolver {
   Future<void> healAll() async {
     if (_disposed) return;
     _lastHealAttemptMs.clear();
+    _healAttemptCount.clear();
     final devices = allDevices()
         .where((d) => d.localKey.length >= _minLocalKeyLen)
         .toList();
@@ -182,8 +187,13 @@ class LanIpResolver {
   Future<void> healDevice(String deviceId) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final prev = _lastHealAttemptMs[deviceId] ?? 0;
-    if (now - prev < _healCooldownMs) return;
+    final attempts = _healAttemptCount[deviceId] ?? 0;
+    final cooldown = attempts == 0
+        ? _healCooldownMs
+        : (attempts == 1 ? _healBackoffMidMs : _healBackoffMaxMs);
+    if (now - prev < cooldown) return;
     _lastHealAttemptMs[deviceId] = now;
+    _healAttemptCount[deviceId] = attempts + 1;
 
     final current = findDevice(deviceId);
     if (current == null || current.localKey.length < _minLocalKeyLen) return;

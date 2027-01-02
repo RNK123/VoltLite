@@ -423,7 +423,30 @@ class TuyaTransport {
   }
 
   static final HttpClient _sharedHttpClient = HttpClient()
-    ..idleTimeout = const Duration(seconds: 15);
+    ..idleTimeout = const Duration(seconds: 45);
+
+  static final Map<String, int> _lastPreWarmMs = {};
+
+  /// Best-effort TLS + TCP connection pre-warm for cloud endpoints to cut
+  /// first-click command latency without blocking the UI isolate.
+  static Future<void> preWarmHost(String urlStr) async {
+    final uri = Uri.tryParse(urlStr);
+    if (uri == null || uri.host.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final key = '${uri.scheme}://${uri.host}:${uri.port}';
+    final prev = _lastPreWarmMs[key] ?? 0;
+    if (now - prev < 20000) return;
+    _lastPreWarmMs[key] = now;
+    try {
+      final req = await _sharedHttpClient
+          .openUrl('HEAD', uri.replace(path: '/'))
+          .timeout(const Duration(milliseconds: 2500));
+      final resp = await req.close().timeout(const Duration(milliseconds: 2500));
+      await resp.drain<void>();
+    } catch (_) {
+      // Best-effort warm-up only.
+    }
+  }
 
   static Future<String> executeHttpRequest({
     required String method,

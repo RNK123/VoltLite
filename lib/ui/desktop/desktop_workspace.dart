@@ -24,9 +24,13 @@ class _DesktopDeviceWorkspace extends StatelessWidget {
       stateListenable: viewModel.deviceStateNotifier(dev.id),
       selected: selectedDeviceId == dev.id,
       onSelect: () => onSelectDevice(dev.id),
+      onHover: () => viewModel.preWarmDevice(dev.id),
       onRefresh: () => viewModel.refreshDevice(dev.id),
       onEdit: () => onEditDevice(dev.id),
       onDelete: () => onDeleteDevice(dev),
+      onToggleLock: () => viewModel.setDeviceLocked(dev.id, !dev.locked),
+      onToggleChannelLock: (dp, locked) =>
+          viewModel.setChannelLocked(dev.id, dp, locked),
       onToggleChannel: (dp) => viewModel.toggleChannel(dev.id, dp),
       onToggleAllChannels: (on) => viewModel.toggleAllChannels(dev.id, on),
       onControlShutter: (act) => viewModel.controlShutter(dev.id, act),
@@ -40,24 +44,29 @@ class _DesktopDeviceWorkspace extends StatelessWidget {
   }
 
   Widget _buildUniformGrid(BuildContext context, int columns) {
-    const gap = 16.0;
+    const gap = 12.0;
     final rows = <Widget>[];
     for (var i = 0; i < devices.length; i += columns) {
-      rows.add(
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var c = 0; c < columns; c++) ...[
-              if (c > 0) const SizedBox(width: gap),
-              Expanded(
-                child: (i + c) < devices.length
-                    ? _buildCard(context, devices[i + c])
-                    : const SizedBox.shrink(),
-              ),
+      final isSingleTail = columns == 2 && (i + 1 == devices.length);
+      if (isSingleTail) {
+        rows.add(_buildCard(context, devices[i]));
+      } else {
+        rows.add(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var c = 0; c < columns; c++) ...[
+                if (c > 0) const SizedBox(width: gap),
+                Expanded(
+                  child: (i + c) < devices.length
+                      ? _buildCard(context, devices[i + c])
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ],
-          ],
-        ),
-      );
+          ),
+        );
+      }
       if (i + columns < devices.length) {
         rows.add(const SizedBox(height: gap));
       }
@@ -81,7 +90,7 @@ class _DesktopDeviceWorkspace extends StatelessWidget {
 
         return Scrollbar(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 36),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
             child: Align(
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
@@ -330,6 +339,114 @@ class _WattsStatusPill extends StatelessWidget {
   }
 }
 
+class _AllOffLockControl extends StatelessWidget {
+  const _AllOffLockControl({
+    required this.locked,
+    required this.onToggleLock,
+    required this.onTurnAllOff,
+  });
+
+  final bool locked;
+  final VoidCallback onToggleLock;
+  final VoidCallback onTurnAllOff;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Tooltip(
+            message: locked
+                ? '« Tout couper » verrouillé — cliquer pour déverrouiller'
+                : '« Tout couper » déverrouillé — cliquer pour verrouiller',
+            child: Material(
+              color: locked ? VoltColors.amber16 : VoltColors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+                side: BorderSide(
+                  color: locked ? VoltColors.amber50 : VoltColors.border,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onToggleLock,
+                hoverColor: VoltColors.surfaceElevated,
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Icon(
+                    locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                    size: 14.5,
+                    color: locked
+                        ? VoltColors.accentAmber
+                        : VoltColors.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Tooltip(
+            message: locked
+                ? 'Protégé contre l\'arrêt accidentel — déverrouillez le cadenas à gauche'
+                : 'Couper tous les appareils non verrouillés',
+            child: Material(
+              color: locked ? VoltColors.surface : VoltColors.coral14,
+              shape: StadiumBorder(
+                side: BorderSide(
+                  color: locked ? VoltColors.border : VoltColors.coral28,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onTurnAllOff,
+                hoverColor:
+                    locked ? VoltColors.surfaceElevated : VoltColors.coral28,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        locked
+                            ? Icons.lock_outline_rounded
+                            : Icons.power_settings_new_rounded,
+                        size: 13.5,
+                        color: locked
+                            ? VoltColors.textSecondary
+                            : VoltColors.accentCoral,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Tout couper',
+                        style: TextStyle(
+                          color: locked
+                              ? VoltColors.textSecondary
+                              : VoltColors.accentCoral,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _LocalModePill extends StatelessWidget {
   const _LocalModePill({
     required this.localOnly,
@@ -343,58 +460,62 @@ class _LocalModePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: localOnly
-          ? 'Mode 100 % Local actif (clic droit : détails confidentialité)'
-          : 'Activer le mode 100 % Local (bloquer le cloud)',
-      child: GestureDetector(
-        onSecondaryTap: onSecondaryTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          curve: Curves.easeOutCubic,
-          decoration: ShapeDecoration(
-            color: localOnly ? VoltColors.emerald14 : VoltColors.surface,
-            shape: StadiumBorder(
-              side: BorderSide(
-                color: localOnly ? VoltColors.emerald40 : VoltColors.border,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: Tooltip(
+        message: localOnly
+            ? 'Mode 100 % Local actif (clic droit : détails confidentialité)'
+            : 'Activer le mode 100 % Local (bloquer le cloud)',
+        child: GestureDetector(
+          onSecondaryTap: onSecondaryTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            curve: Curves.easeOutCubic,
+            decoration: ShapeDecoration(
+              color: localOnly ? VoltColors.emerald14 : VoltColors.surface,
+              shape: StadiumBorder(
+                side: BorderSide(
+                  color: localOnly ? VoltColors.emerald40 : VoltColors.border,
+                ),
               ),
             ),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            shape: const StadiumBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onToggle,
-              hoverColor:
-                  localOnly ? VoltColors.emerald18 : VoltColors.surfaceElevated,
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      localOnly
-                          ? Icons.shield_rounded
-                          : Icons.shield_outlined,
-                      size: 14.5,
-                      color: localOnly
-                          ? VoltColors.accentEmerald
-                          : VoltColors.textSecondary,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '100 % Local',
-                      style: TextStyle(
+            child: Material(
+              color: Colors.transparent,
+              shape: const StadiumBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onToggle,
+                hoverColor: localOnly
+                    ? VoltColors.emerald18
+                    : VoltColors.surfaceElevated,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        localOnly
+                            ? Icons.shield_rounded
+                            : Icons.shield_outlined,
+                        size: 14.5,
                         color: localOnly
                             ? VoltColors.accentEmerald
-                            : VoltColors.textPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                            : VoltColors.textSecondary,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      Text(
+                        '100 % Local',
+                        style: TextStyle(
+                          color: localOnly
+                              ? VoltColors.accentEmerald
+                              : VoltColors.textPrimary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -423,55 +544,60 @@ class _HeaderIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: VoltColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: VoltColors.border),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          hoverColor: VoltColors.surfaceElevated,
-          child: SizedBox(
-            width: 34,
-            height: 34,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                if (loading)
-                  const SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: VoltColors.accentAmber,
-                    ),
-                  )
-                else
-                  Icon(
-                    icon,
-                    size: 17,
-                    color: onTap == null
-                        ? VoltColors.textMuted
-                        : VoltColors.textPrimary,
-                  ),
-                if (badgeDot)
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
+    return MouseRegion(
+      cursor: onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: VoltColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: const BorderSide(color: VoltColors.border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: VoltColors.surfaceElevated,
+            child: SizedBox(
+              width: 34,
+              height: 34,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (loading)
+                    const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
                         color: VoltColors.accentAmber,
-                        shape: BoxShape.circle,
+                      ),
+                    )
+                  else
+                    Icon(
+                      icon,
+                      size: 17,
+                      color: onTap == null
+                          ? VoltColors.textMuted
+                          : VoltColors.textPrimary,
+                    ),
+                  if (badgeDot)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: VoltColors.accentAmber,
+                          shape: BoxShape.circle,
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -555,73 +681,76 @@ class _RoomFilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
-      curve: Curves.easeOutCubic,
-      decoration: ShapeDecoration(
-        color: selected ? VoltColors.amber16 : VoltColors.surface,
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: selected ? VoltColors.amber50 : VoltColors.border,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+        decoration: ShapeDecoration(
+          color: selected ? VoltColors.amber16 : VoltColors.surface,
+          shape: StadiumBorder(
+            side: BorderSide(
+              color: selected ? VoltColors.amber50 : VoltColors.border,
+            ),
           ),
         ),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          hoverColor:
-              selected ? VoltColors.amber28 : VoltColors.surfaceElevated,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(
-                    icon,
-                    size: 14,
-                    color: selected
-                        ? VoltColors.accentAmber
-                        : VoltColors.textSecondary,
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: selected
-                        ? VoltColors.accentAmber
-                        : VoltColors.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? VoltColors.amber18
-                        : VoltColors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '$count',
-                    style: TextStyle(
+        child: Material(
+          color: Colors.transparent,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor:
+                selected ? VoltColors.amber28 : VoltColors.surfaceElevated,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    Icon(
+                      icon,
+                      size: 14,
                       color: selected
                           ? VoltColors.accentAmber
                           : VoltColors.textSecondary,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: selected
+                          ? VoltColors.accentAmber
+                          : VoltColors.textPrimary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? VoltColors.amber18
+                          : VoltColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: TextStyle(
+                        color: selected
+                            ? VoltColors.accentAmber
+                            : VoltColors.textSecondary,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

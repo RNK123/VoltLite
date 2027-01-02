@@ -14,9 +14,12 @@ class DesktopDeviceCardSlot extends StatelessWidget {
     required this.stateListenable,
     required this.selected,
     required this.onSelect,
+    this.onHover,
     required this.onRefresh,
     required this.onEdit,
     required this.onDelete,
+    this.onToggleLock,
+    this.onToggleChannelLock,
     required this.onToggleChannel,
     required this.onToggleAllChannels,
     required this.onControlShutter,
@@ -28,9 +31,12 @@ class DesktopDeviceCardSlot extends StatelessWidget {
   final ValueListenable<DeviceRuntimeState> stateListenable;
   final bool selected;
   final VoidCallback onSelect;
+  final VoidCallback? onHover;
   final VoidCallback onRefresh;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback? onToggleLock;
+  final void Function(int dpId, bool locked)? onToggleChannelLock;
   final void Function(int dpId) onToggleChannel;
   final void Function(bool turnOn) onToggleAllChannels;
   final void Function(String action) onControlShutter;
@@ -48,8 +54,8 @@ class DesktopDeviceCardSlot extends StatelessWidget {
         globalPos & const Size(1, 1),
         Offset.zero & overlay.size,
       ),
-      items: const [
-        PopupMenuItem(
+      items: [
+        const PopupMenuItem(
           value: 'inspect',
           height: 36,
           child: _ContextMenuItemRow(
@@ -58,6 +64,15 @@ class DesktopDeviceCardSlot extends StatelessWidget {
           ),
         ),
         PopupMenuItem(
+          value: 'lock',
+          height: 36,
+          child: _ContextMenuItemRow(
+            icon: device.locked ? Icons.lock_open_rounded : Icons.lock_rounded,
+            label: device.locked ? 'Déverrouiller' : 'Verrouiller',
+            color: device.locked ? VoltColors.accentAmber : null,
+          ),
+        ),
+        const PopupMenuItem(
           value: 'refresh',
           height: 36,
           child: _ContextMenuItemRow(
@@ -65,7 +80,7 @@ class DesktopDeviceCardSlot extends StatelessWidget {
             label: 'Actualiser l\'état',
           ),
         ),
-        PopupMenuItem(
+        const PopupMenuItem(
           value: 'edit',
           height: 36,
           child: _ContextMenuItemRow(
@@ -73,8 +88,8 @@ class DesktopDeviceCardSlot extends StatelessWidget {
             label: 'Modifier',
           ),
         ),
-        PopupMenuDivider(height: 8),
-        PopupMenuItem(
+        const PopupMenuDivider(height: 8),
+        const PopupMenuItem(
           value: 'delete',
           height: 36,
           child: _ContextMenuItemRow(
@@ -89,6 +104,8 @@ class DesktopDeviceCardSlot extends StatelessWidget {
     switch (choice) {
       case 'inspect':
         onSelect();
+      case 'lock':
+        onToggleLock?.call();
       case 'refresh':
         onRefresh();
       case 'edit':
@@ -111,6 +128,9 @@ class DesktopDeviceCardSlot extends StatelessWidget {
             state: state,
             selected: selected,
             onSelect: onSelect,
+            onHover: onHover,
+            onToggleLock: onToggleLock,
+            onToggleChannelLock: onToggleChannelLock,
             onContextMenu: (pos) => _showContextMenu(context, pos),
             onToggleChannel: onToggleChannel,
             onToggleAll: onToggleAllChannels,
@@ -124,6 +144,8 @@ class DesktopDeviceCardSlot extends StatelessWidget {
             state: state,
             selected: selected,
             onSelect: onSelect,
+            onHover: onHover,
+            onToggleLock: onToggleLock,
             onContextMenu: (pos) => _showContextMenu(context, pos),
             onAction: onControlShutter,
             onSetPosition: onSetShutterPosition,
@@ -135,6 +157,8 @@ class DesktopDeviceCardSlot extends StatelessWidget {
           state: state,
           selected: selected,
           onSelect: onSelect,
+          onHover: onHover,
+          onToggleLock: onToggleLock,
           onContextMenu: (pos) => _showContextMenu(context, pos),
           onQuickToggle: () => onToggleChannel(device.primaryDpId),
         );
@@ -176,11 +200,61 @@ class _ContextMenuItemRow extends StatelessWidget {
   }
 }
 
+class _CardLockButton extends StatelessWidget {
+  const _CardLockButton({
+    required this.locked,
+    this.onTap,
+  });
+
+  final bool locked;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (onTap == null) return const SizedBox.shrink();
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: Tooltip(
+        message: locked
+            ? 'Verrouillé — cliquer pour déverrouiller'
+            : 'Verrouiller contre l\'arrêt accidentel',
+        child: Material(
+          color: locked ? VoltColors.amber16 : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(9),
+            side: BorderSide(
+              color: locked ? VoltColors.amber50 : VoltColors.borderSubtle,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: VoltColors.surfaceElevated,
+            child: SizedBox(
+              width: 30,
+              height: 30,
+              child: Icon(
+                locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                size: 15,
+                color: locked
+                    ? VoltColors.accentAmber
+                    : VoltColors.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DesktopCardFrame extends StatefulWidget {
   const _DesktopCardFrame({
     required this.isActive,
     required this.selected,
     required this.onTap,
+    this.onHover,
+    this.locked = false,
     required this.onContextMenu,
     required this.builder,
     this.accentBorder = VoltColors.borderActive,
@@ -191,6 +265,8 @@ class _DesktopCardFrame extends StatefulWidget {
   final bool isActive;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onHover;
+  final bool locked;
   final void Function(Offset globalPosition) onContextMenu;
   final Widget Function(bool hovered) builder;
   final Color accentBorder;
@@ -208,16 +284,21 @@ class _DesktopCardFrameState extends State<_DesktopCardFrame> {
   Widget build(BuildContext context) {
     final borderColor = widget.selected
         ? widget.selectedBorder
-        : (widget.isActive
-            ? widget.accentBorder
-            : (_hovered ? VoltColors.borderStrong : VoltColors.border));
+        : (widget.locked
+            ? VoltColors.amber50
+            : (widget.isActive
+                ? widget.accentBorder
+                : (_hovered ? VoltColors.borderStrong : VoltColors.border)));
     final bgColor = widget.isActive
         ? (_hovered ? VoltColors.surfaceCardHover : VoltColors.surfaceElevated)
         : (_hovered ? VoltColors.surfaceElevated : VoltColors.surface);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
+      onEnter: (_) {
+        setState(() => _hovered = true);
+        widget.onHover?.call();
+      },
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onSecondaryTapDown: (details) =>
@@ -227,7 +308,7 @@ class _DesktopCardFrameState extends State<_DesktopCardFrame> {
           curve: Curves.easeOutCubic,
           decoration: BoxDecoration(
             color: bgColor,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(15),
             border: Border.all(
               color: borderColor,
               width: widget.selected ? 1.5 : 1.0,
@@ -236,15 +317,15 @@ class _DesktopCardFrameState extends State<_DesktopCardFrame> {
                 ? [
                     BoxShadow(
                       color: widget.accentGlow,
-                      blurRadius: widget.selected ? 20 : 12,
-                      offset: const Offset(0, 4),
+                      blurRadius: widget.selected ? 18 : 10,
+                      offset: const Offset(0, 3),
                     ),
                   ]
                 : null,
           ),
           child: Material(
             color: Colors.transparent,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(15),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: widget.onTap,
@@ -252,7 +333,7 @@ class _DesktopCardFrameState extends State<_DesktopCardFrame> {
               splashColor: VoltColors.hoverCard,
               highlightColor: VoltColors.highlightCard,
               child: Padding(
-                padding: const EdgeInsets.all(18),
+                padding: const EdgeInsets.all(14),
                 child: widget.builder(_hovered),
               ),
             ),
@@ -269,6 +350,8 @@ class _DesktopCompactCard extends StatelessWidget {
     required this.state,
     required this.selected,
     required this.onSelect,
+    this.onHover,
+    this.onToggleLock,
     required this.onContextMenu,
     required this.onQuickToggle,
   });
@@ -277,6 +360,8 @@ class _DesktopCompactCard extends StatelessWidget {
   final DeviceRuntimeState state;
   final bool selected;
   final VoidCallback onSelect;
+  final VoidCallback? onHover;
+  final VoidCallback? onToggleLock;
   final void Function(Offset) onContextMenu;
   final VoidCallback onQuickToggle;
 
@@ -291,7 +376,9 @@ class _DesktopCompactCard extends StatelessWidget {
     return _DesktopCardFrame(
       isActive: isOn,
       selected: selected,
+      locked: config.locked,
       onTap: onSelect,
+      onHover: onHover,
       onContextMenu: onContextMenu,
       builder: (hovered) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -306,8 +393,10 @@ class _DesktopCompactCard extends StatelessWidget {
                   VoltDeviceIconBadge(
                     icon: deviceTypeIcon(config.type),
                     isActive: isOn,
+                    size: 34,
+                    iconSize: 18,
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Flexible(
                     child: Align(
                       alignment: Alignment.centerRight,
@@ -320,42 +409,44 @@ class _DesktopCompactCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 6),
+                  _CardLockButton(locked: config.locked, onTap: onToggleLock),
+                  const SizedBox(width: 6),
                   VoltPowerButton(
-                    size: 48,
-                    iconSize: 24,
+                    size: 40,
+                    iconSize: 20,
                     isOn: isOn,
                     tooltip: isOn ? 'Éteindre' : 'Allumer',
                     onTap: onQuickToggle,
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
               Text(
                 config.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: VoltColors.textPrimary,
-                  fontSize: 15,
+                  fontSize: 14.5,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.1,
                 ),
               ),
-              const SizedBox(height: 3),
+              const SizedBox(height: 2),
               Text(
                 config.room,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: VoltColors.textSecondary,
-                  fontSize: 12.5,
+                  fontSize: 12,
                 ),
               ),
             ],
           ),
           Padding(
-            padding: const EdgeInsets.only(top: 14),
+            padding: const EdgeInsets.only(top: 10),
             child: Row(
               children: [
                 Container(
@@ -378,7 +469,7 @@ class _DesktopCompactCard extends StatelessWidget {
                       color: isOn
                           ? VoltColors.accentAmber
                           : VoltColors.textSecondary,
-                      fontSize: 13.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
@@ -390,7 +481,7 @@ class _DesktopCompactCard extends StatelessWidget {
                     duration: const Duration(milliseconds: 120),
                     child: const Icon(
                       Icons.chevron_right_rounded,
-                      size: 17,
+                      size: 16,
                       color: VoltColors.textSecondary,
                     ),
                   ),
